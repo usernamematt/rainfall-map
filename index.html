@@ -3,190 +3,256 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rainfall map</title>
+<title>Trail rain check</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1220);--ink:light-dark(#0b1220,#e8eefc);--band:#0b3d91;--acc:#00a3e0;--soft:light-dark(#eef4ff,#14203a)}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1410);--ink:light-dark(#17201a,#e9efe9);--band:#1f3a2b;--acc:#f28c28;--soft:light-dark(#f2f5f0,#18221b);--line:light-dark(#d9e0d6,#2c3a30)}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
-header{background:var(--band);color:#fff;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end}
-header h1{font-size:20px;margin:0 auto 0 0;line-height:1.1;align-self:center}
-label{font-size:13px;display:flex;flex-direction:column;gap:2px}
-input,button,select{font:inherit;font-size:16px;border-radius:8px;border:0;padding:8px 10px;min-height:44px}
-button{background:var(--acc);color:#002;font-weight:600;cursor:pointer}
-button.ghost{background:#ffffff22;color:#fff}
+button,input{font:inherit;font-size:16px;border-radius:10px;min-height:44px}
+button{border:0;cursor:pointer;font-weight:600;padding:8px 12px}
 button:disabled{opacity:.5}
-#map{flex:1;min-height:300px}
-#dayrow{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--soft);font-size:14px}
-#dayrow input{flex:1;padding:0}
-#panel{padding:10px 12px;background:var(--soft);max-height:42vh;overflow:auto;font-size:15px}
-#panel h2{font-size:18px;margin:0 0 4px}
-.big{font-size:32px;font-weight:700;color:var(--acc)}
-.bars{display:grid;gap:2px;margin-top:6px}
-.bar{display:grid;grid-template-columns:5.5em 1fr 4em;gap:6px;align-items:center;font-size:13px}
-.bar i{display:block;height:12px;background:var(--acc);border-radius:3px}
-.bar span:last-child{text-align:right}
-.note{font-size:13px;opacity:.75}
-#legend{position:absolute;right:8px;bottom:24px;z-index:500;background:#fff;border-radius:8px;padding:4px;display:none}
-#legend img{display:block;max-height:180px}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
+<style>
+header{background:var(--band);color:#fff;padding:10px 12px 8px;display:grid;gap:8px}
+header h1{font-size:20px;margin:0;line-height:1.1}
+#chips{display:flex;gap:6px;overflow-x:auto}
+#chips button{background:#ffffff1f;color:#fff;flex:none;padding:8px 12px}
+#chips button[aria-pressed=true]{background:var(--acc);color:#1b1205}
+#dates{display:none;gap:8px;flex-wrap:wrap}
+#dates.on{display:flex}
+#dates label{font-size:13px;display:flex;flex-direction:column;gap:2px}
+#dates input{border:0;padding:6px 8px}
+#acts{display:flex;gap:6px;flex-wrap:wrap}
+#show{background:var(--acc);color:#1b1205}
+#loc,#clear{background:#ffffff1f;color:#fff}
+#fresh{font-size:13px;opacity:.85}
+</style>
 <header>
-  <h1>Rainfall map</h1>
-  <label>From<input type="date" id="from"></label>
-  <label>To<input type="date" id="to"></label>
-  <button id="total" title="Add up every day in the range for the area on screen">Map total</button>
-  <button id="clear" class="ghost">Clear total</button>
+  <h1>Trail rain check</h1>
+  <div id="chips" role="group" aria-label="Time window">
+    <button data-h="24" aria-pressed="false">24 h</button>
+    <button data-h="48" aria-pressed="true">48 h</button>
+    <button data-h="72" aria-pressed="false">3 days</button>
+    <button data-h="168" aria-pressed="false">7 days</button>
+    <button data-h="0" aria-pressed="false">Dates…</button>
+  </div>
+  <div id="dates"><label>From<input type="date" id="from"></label><label>To<input type="date" id="to"></label></div>
+  <div id="acts"><button id="show">Show rain on map</button><button id="loc">My location</button><button id="clear">Clear</button></div>
+  <div id="fresh">Checking how recent the data is…</div>
 </header>
-<div id="dayrow"><span>Day:</span><input type="range" id="day" min="0" max="0" value="0" aria-label="Day to show"><span id="daylbl"></span></div>
-<div style="position:relative;flex:1;display:flex"><div id="map"></div><div id="legend"><img id="legimg" alt="Legend, mm"></div></div>
+
+<style>
+#wrap{position:relative;flex:1;display:flex;min-height:300px}
+#map{flex:1}
+#key{position:absolute;left:8px;bottom:22px;z-index:500;background:light-dark(#fffffff0,#0f1410f0);border-radius:10px;padding:6px 8px;font-size:12px;line-height:1.35;box-shadow:0 1px 4px #0004}
+#key div{display:flex;align-items:center;gap:6px}
+#key i{width:14px;height:14px;border-radius:3px;display:inline-block;border:1px solid #0002}
+.leaflet-image-layer.cells{image-rendering:pixelated}
+</style>
+<div id="wrap"><div id="map"></div><div id="key" aria-label="Colour key"></div></div>
+
+<style>
+#panel{padding:10px 12px 14px;background:var(--soft);max-height:45vh;overflow:auto;font-size:15px;border-top:1px solid var(--line)}
+#panel h2{font-size:18px;margin:0 0 4px}
+.verdict{font-size:26px;font-weight:800;line-height:1.15;margin:2px 0 4px}
+.v-dry{color:light-dark(#9a6a00,#f0c040)}.v-damp{color:light-dark(#2f7d32,#6fd16f)}.v-wet{color:light-dark(#1658c4,#6ea8ff)}
+.figs{display:flex;gap:16px;flex-wrap:wrap;margin:4px 0}
+.figs b{display:block;font-size:22px}
+.figs span{font-size:13px;opacity:.75}
+.bars{display:grid;gap:2px;margin-top:8px}
+.bar{display:grid;grid-template-columns:6.5em 1fr 3.5em;gap:6px;align-items:center;font-size:13px}
+.bar i{display:block;height:12px;border-radius:3px}
+.bar span:last-child{text-align:right}
+.note{font-size:13px;opacity:.75;margin:6px 0 0}
+</style>
 <div id="panel">
-  <h2>Tap the map</h2>
-  <p class="note">Tap anywhere to add up rain for that spot over the dates above. Slide “Day” to see each day's map, or press “Map total” to colour the whole area on screen by its total. Data: Environment and Climate Change Canada, Regional Deterministic Precipitation Analysis (CaPA‑RDPA, 10 km). Each day is the 24 h ending 12:00 UTC, and includes snow as melted water.</p>
+  <h2>Zoom into your trails</h2>
+  <p>Tap a trail area to see how much rain fell there and a rough wet-or-dry call, or press “Show rain on map” to colour the area on screen. “My location” checks where you are.</p>
+  <p class="note">Data: Environment and Climate Change Canada's precipitation analysis (CaPA‑RDPA), which combines weather radar with rain gauges. Each square on the map is about 10 km across, so it shows the rain over the area, not on one trail. In cold weather it includes snow, counted as melted water.</p>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 {
 const WMS='https://geo.weather.gc.ca/geomet';
-const LAYER='RDPA.24F_PR';
-const COV='https://api.weather.gc.ca/collections/weather:rdpa:10km:24f/coverage';
+const API='https://api.weather.gc.ca/collections/weather:rdpa:10km:';
+const H6=6*3600e3;
 const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const iso=ms=>new Date(ms).toISOString().slice(0,19)+'Z';
+const when=ms=>new Date(ms).toLocaleString([], {weekday:'short',hour:'numeric'});
 
-// default: last 7 days ending yesterday
-const today=new Date();
-const y=new Date(today);y.setDate(y.getDate()-1);
-const s=new Date(y);s.setDate(s.getDate()-6);
-$('from').value=ymd(s);$('to').value=ymd(y);$('to').max=ymd(today);$('from').min='2012-10-03';
+// colour bins: clear steps, tuned for trail decisions
+const BINS=[
+  {max:1,label:'Dry',sub:'under 1 mm',col:'#d8cfb4',a:90},
+  {max:5,label:'Light',sub:'1–5 mm',col:'#f5d000',a:200},
+  {max:10,label:'Moderate',sub:'5–10 mm',col:'#35b04a',a:210},
+  {max:20,label:'Wet',sub:'10–20 mm',col:'#1e6fe0',a:215},
+  {max:40,label:'Very wet',sub:'20–40 mm',col:'#7b2cbf',a:220},
+  {max:Infinity,label:'Soaked',sub:'40 mm +',col:'#d62828',a:225}];
+const binOf=v=>BINS.find(b=>v<b.max);
+const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+$('key').innerHTML=BINS.map(b=>'<div><i style="background:'+b.col+'"></i>'+b.label+' <span style="opacity:.7">'+b.sub+'</span></div>').join('');
 
-function days(){
+// state
+let hours=48,latest=null;
+const today=new Date();const yd=new Date(today);yd.setDate(yd.getDate()-1);const wk=new Date(yd);wk.setDate(wk.getDate()-6);
+$('from').value=ymd(wk);$('to').value=ymd(yd);$('to').max=ymd(today);$('from').min='2012-10-03';
+
+for(const b of document.querySelectorAll('#chips button'))b.addEventListener('click',()=>{
+  for(const o of document.querySelectorAll('#chips button'))o.setAttribute('aria-pressed',o===b);
+  hours=+b.dataset.h;$('dates').classList.toggle('on',hours===0);rerun();
+});
+$('from').addEventListener('change',rerun);$('to').addEventListener('change',rerun);
+
+// map
+const map=L.map('map').setView([52,-100],4);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:15,attribution:'© OpenStreetMap contributors | Rain: ECCC MSC GeoMet'}).addTo(map);
+const base=L.tileLayer.wms(WMS,{layers:'RDPA.24P_PR',format:'image/png',transparent:true,version:'1.3.0',opacity:.45}).addTo(map);
+
+// periods to add up: 6-hour pieces for the quick windows, whole days for a date range
+function periods(){
+  if(hours){
+    if(!latest)return[];
+    const n=hours/6,out=[];
+    for(let k=0;k<n;k++){const t=latest-k*H6;out.push({t,hrs:6,lay:['RDPA.6F_PR','RDPA.6P_PR'],cov:['6f','6p'],lbl:when(t-H6)+'–'+new Date(t).toLocaleTimeString([], {hour:'numeric'})})}
+    return out;
+  }
   const a=$('from').value,b=$('to').value;if(!a||!b)return[];
-  const out=[];let d=new Date(a+'T12:00:00Z');const e=new Date(b+'T12:00:00Z');
-  while(d<=e&&out.length<400){out.push(d.toISOString().slice(0,10));d=new Date(d.getTime()+864e5)}
-  return out;
+  const out=[];let t=Date.parse(a+'T12:00:00Z');const e=Date.parse(b+'T12:00:00Z');
+  while(t<=e&&out.length<400){out.push({t,hrs:24,lay:['RDPA.24F_PR','RDPA.24P_PR'],cov:['24f','24p'],lbl:new Date(t).toISOString().slice(5,10)});t+=864e5}
+  return out.reverse();
 }
-const tstr=d=>d+'T12:00:00Z';
 
-const map=L.map('map',{zoomControl:true}).setView([53,-98],4);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:12,attribution:'© OpenStreetMap contributors | Data: ECCC MSC GeoMet'}).addTo(map);
-const wms=L.tileLayer.wms(WMS,{layers:LAYER,format:'image/png',transparent:true,version:'1.3.0',opacity:.65,attribution:'ECCC'}).addTo(map);
-$('legimg').src=WMS+'?version=1.3.0&service=WMS&request=GetLegendGraphic&sld_version=1.1.0&layer='+LAYER+'&format=image/png';
-$('legimg').onload=()=>$('legend').style.display='block';
-
-let dlist=[];
-function setRange(){
-  dlist=days();
-  $('day').max=Math.max(0,dlist.length-1);$('day').value=$('day').max;showDay();
+async function withTimeout(url,ms){
+  const ac=new AbortController();const to=setTimeout(()=>ac.abort(),ms);
+  try{const r=await fetch(url,{signal:ac.signal});if(!r.ok)throw new Error('HTTP '+r.status);return await r.text()}finally{clearTimeout(to)}
 }
-function showDay(){
-  const d=dlist[+$('day').value];if(!d)return;
-  $('daylbl').textContent=d;wms.setParams({time:tstr(d)});
+// value at a point for one layer and time; throws if that time isn't available
+async function gfi(layer,t,lat,lon){
+  const b=[lat-0.05,lon-0.05,lat+0.05,lon+0.05].join(',');
+  const x=await withTimeout(WMS+'?service=WMS&version=1.3.0&request=GetFeatureInfo&layers='+layer+'&query_layers='+layer+'&crs=EPSG:4326&bbox='+b+'&width=3&height=3&i=1&j=1&info_format=application/json&time='+iso(t),30000);
+  if(x.trim()[0]!=='{')throw new Error('not available');
+  const v=parseFloat(JSON.parse(x).features?.[0]?.properties?.value);
+  return isFinite(v)?Math.max(0,v):null;
 }
-$('day').addEventListener('input',showDay);
-$('from').addEventListener('change',setRange);$('to').addEventListener('change',setRange);
-setRange();
-
-async function pool(items,n,fn,progress){
+async function pointVal(p,lat,lon){
+  for(const l of p.lay){try{const v=await gfi(l,p.t,lat,lon);if(v!=null)return v}catch(e){}}
+  return null;
+}
+async function pool(items,n,fn,prog){
   const res=new Array(items.length);let i=0,done=0;
   await Promise.all(Array.from({length:Math.min(n,items.length)},async()=>{
-    while(i<items.length){const k=i++;try{res[k]=await fn(items[k])}catch(e){res[k]=null}progress&&progress(++done,items.length)}
+    while(i<items.length){const k=i++;try{res[k]=await fn(items[k])}catch(e){res[k]=null}prog&&prog(++done,items.length)}
   }));return res;
 }
 
-// ---- point total via WMS GetFeatureInfo ----
-let marker=null,pointRun=0;
-async function valueAt(lat,lon,d){
-  const b=[lat-0.05,lon-0.05,lat+0.05,lon+0.05].join(',');
-  const u=WMS+'?service=WMS&version=1.3.0&request=GetFeatureInfo&layers='+LAYER+'&query_layers='+LAYER+'&crs=EPSG:4326&bbox='+b+'&width=3&height=3&i=1&j=1&info_format=application/json&time='+tstr(d);
-  const r=await fetch(u);if(!r.ok)throw new Error(r.status);
-  const j=await r.json();const v=j.features?.[0]?.properties?.value;
-  const n=parseFloat(v);return isFinite(n)?Math.max(0,n):null;
+// find the newest 6-hour period that has data
+async function findLatest(){
+  let t=Math.floor(Date.now()/H6)*H6;
+  for(let k=0;k<8;k++,t-=H6){
+    try{await gfi('RDPA.6P_PR',t,50,-100);latest=t;break}catch(e){}
+  }
+  $('fresh').textContent=latest?'Rain data up to '+new Date(latest).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'})+' (updates every 6 hours)':'Couldn’t reach Environment Canada. Try again in a minute.';
+  rerun();
 }
-map.on('click',async e=>{
-  const {lat,lng}=e.latlng;const run=++pointRun;const ds=days();
-  if(!ds.length)return;
+
+// tap a spot
+let marker=null,run=0,lastTap=null;
+async function check(lat,lng){
+  lastTap=[lat,lng];const my=++run;const ps=periods();if(!ps.length)return;
   if(marker)marker.remove();
-  marker=L.circleMarker(e.latlng,{radius:8,color:'#0b3d91',weight:3,fillColor:'#00a3e0',fillOpacity:.9}).addTo(map);
+  marker=L.circleMarker([lat,lng],{radius:9,color:'#1f3a2b',weight:3,fillColor:'#f28c28',fillOpacity:1}).addTo(map);
   const p=$('panel');
-  p.innerHTML='<h2>'+lat.toFixed(3)+', '+lng.toFixed(3)+'</h2><p id="prog" class="note">Fetching 0 / '+ds.length+' days…</p>';
-  const vals=await pool(ds,6,d=>valueAt(lat,lng,d),(k,n)=>{if(run===pointRun&&$('prog'))$('prog').textContent='Fetching '+k+' / '+n+' days…'});
-  if(run!==pointRun)return;
-  const ok=vals.filter(v=>v!=null);const tot=ok.reduce((a,b)=>a+b,0);const mx=Math.max(1,...ok);
-  const missing=vals.length-ok.length;
-  p.innerHTML='<h2>'+lat.toFixed(3)+', '+lng.toFixed(3)+'</h2>'+
-   '<div class="big">'+tot.toFixed(1)+' mm</div>'+
-   '<div class="note">'+esc(ds[0])+' to '+esc(ds[ds.length-1])+' ('+ds.length+' days'+(missing?', '+missing+' days had no data and are left out':'')+')</div>'+
-   '<div class="bars">'+ds.map((d,i)=>{const v=vals[i];return '<div class="bar"><span>'+esc(d.slice(5))+'</span><i style="width:'+(v==null?0:(v/mx*100))+'%"></i><span>'+(v==null?'–':v.toFixed(1))+'</span></div>'}).join('')+'</div>';
+  p.innerHTML='<h2>Checking this spot…</h2><p id="prog" class="note">0 / '+ps.length+'</p>';
+  const vals=await pool(ps,6,q=>pointVal(q,lat,lng),(k,n)=>{if(my===run&&$('prog'))$('prog').textContent=k+' / '+n});
+  if(my!==run)return;
+  const sumH=h=>{let s=0,have=false;ps.forEach((q,i)=>{if(latest&&q.hrs===6&&latest-q.t<h*3600e3&&vals[i]!=null){s+=vals[i];have=true}});return have?s:null};
+  const tot=vals.reduce((a,v)=>a+(v||0),0);const miss=vals.filter(v=>v==null).length;
+  let verdict='',cls='',why='';
+  if(hours){
+    const d24=sumH(24),d48=hours>=48?sumH(48):null,d72=hours>=72?sumH(72):null;
+    if((d24??0)>=5||(d48??0)>=10){verdict='Likely wet';cls='v-wet'}
+    else if((d24??0)>=1||(d48??0)>=4||(d72??0)>=8){verdict='Possibly damp';cls='v-damp'}
+    else{verdict='Likely dry';cls='v-dry'}
+    const li=ps.findIndex((q,i)=>vals[i]!=null&&vals[i]>=1);
+    why=li<0?'No 6-hour period with 1 mm or more in this window.':'Last 1 mm+ of rain: '+esc(ps[li].lbl)+' ('+vals[li].toFixed(1)+' mm), about '+Math.round((Date.now()-ps[li].t)/3600e3)+' h ago.';
+  }
+  const mx=Math.max(1,...vals.filter(v=>v!=null));
+  const figs=hours?[[24,'last 24 h'],[48,'last 48 h'],[72,'last 3 days'],[168,'last 7 days']].filter(([h])=>h<=hours).map(([h,l])=>{const v=sumH(h);return '<div><b>'+(v==null?'–':v.toFixed(1)+' mm')+'</b><span>'+l+'</span></div>'}).join(''):'<div><b>'+tot.toFixed(1)+' mm</b><span>'+esc(ps[ps.length-1].lbl)+' to '+esc(ps[0].lbl)+'</span></div>';
+  p.innerHTML=(verdict?'<div class="verdict '+cls+'">'+verdict+'</div>':'<h2>Rain total</h2>')+
+    '<div class="figs">'+figs+'</div>'+(why?'<p class="note" style="opacity:.9">'+why+'</p>':'')+
+    (miss?'<p class="note">'+miss+' period'+(miss>1?'s':'')+' had no data and '+(miss>1?'are':'is')+' left out.</p>':'')+
+    '<div class="bars">'+ps.map((q,i)=>{const v=vals[i];const b=v==null?null:binOf(v);return '<div class="bar"><span>'+esc(q.lbl)+'</span><i style="width:'+(v==null?0:Math.max(2,v/mx*100))+'%;background:'+(b?b.col:'transparent')+'"></i><span>'+(v==null?'–':v.toFixed(1))+'</span></div>'}).join('')+'</div>'+
+    '<p class="note">Rough guide only: clay soil, shade, cold and snowmelt keep trails wet longer; sandy, sunny trails dry faster. Squares are about 10 km across.</p>';
   marker.bindTooltip(tot.toFixed(1)+' mm').openTooltip();
+}
+map.on('click',e=>check(e.latlng.lat,e.latlng.lng));
+
+// colour the area on screen
+let overlay=null,shown=false;
+async function grid(p,bb){
+  for(const c of p.cov){
+    try{
+      const x=await withTimeout(API+c+'/coverage?f=json&bbox='+bb.join(',')+'&datetime='+iso(p.t),90000);
+      const j=JSON.parse(x);const ax=j.domain.axes;const r=j.ranges[Object.keys(j.ranges)[0]];
+      if(r.values.some(v=>v!=null))return {nx:ax.x.num||ax.x.values.length,ny:ax.y.num||ax.y.values.length,x0:ax.x.start??ax.x.values[0],x1:ax.x.stop??ax.x.values.at(-1),y0:ax.y.start??ax.y.values[0],y1:ax.y.stop??ax.y.values.at(-1),v:r.values};
+    }catch(e){}
+  }
+  return null;
+}
+async function showArea(){
+  const ps=periods();if(!ps.length)return;
+  if(!hours&&ps.length>62){$('panel').innerHTML='<h2>Too many days</h2><p>For the map, pick 62 days or fewer. Tapping a spot works for longer periods.</p>';return}
+  const b=map.getBounds();
+  if(b.getEast()-b.getWest()>10||b.getNorth()-b.getSouth()>6){$('panel').innerHTML='<h2>Zoom in first</h2><p>Colouring the map downloads every square for every period, so it works on an area about the size of a region. Zoom in a few steps and press “Show rain on map” again. Tapping a spot works at any zoom.</p>';return}
+  const px=(b.getEast()-b.getWest())*.25,py=(b.getNorth()-b.getSouth())*.25;
+  const bb=[b.getWest()-px,b.getSouth()-py,b.getEast()+px,b.getNorth()+py].map(v=>+v.toFixed(3));
+  $('show').disabled=true;shown=true;
+  $('panel').innerHTML='<h2>Adding up rain on the map…</h2><p id="prog" class="note">0 / '+ps.length+' periods (about 10 seconds each, 4 at a time)</p>';
+  const gs=await pool(ps,4,q=>grid(q,bb),(k,n)=>{if($('prog'))$('prog').textContent=k+' / '+n+' periods'});
+  $('show').disabled=false;
+  const g0=gs.find(g=>g);
+  if(!g0){$('panel').innerHTML='<h2>No map data came back</h2><p class="note">Environment Canada may be busy. Try again, or tap a spot instead.</p>';return}
+  const W=g0.nx,H=g0.ny,sum=new Float64Array(W*H),cnt=new Uint16Array(W*H);let used=0;
+  for(const g of gs){if(!g||g.nx!==W||g.ny!==H)continue;used++;for(let i=0;i<W*H;i++){const v=g.v[i];if(v!=null&&isFinite(v)){sum[i]+=Math.max(0,v);cnt[i]++}}}
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const cx=cv.getContext('2d');const im=cx.createImageData(W,H);
+  const yDown=g0.y0>g0.y1;let mx=0;
+  for(let yy=0;yy<H;yy++)for(let xx=0;xx<W;xx++){
+    const i=yy*W+xx;if(!cnt[i])continue;const v=sum[i];mx=Math.max(mx,v);
+    const bn=binOf(v),c=rgb(bn.col),o=((yDown?yy:H-1-yy)*W+xx)*4;
+    im.data[o]=c[0];im.data[o+1]=c[1];im.data[o+2]=c[2];im.data[o+3]=bn.a;
+  }
+  cx.putImageData(im,0,0);
+  if(overlay)overlay.remove();
+  const dx=(g0.x1-g0.x0)/Math.max(1,W-1)/2,dy=Math.abs(g0.y1-g0.y0)/Math.max(1,H-1)/2;
+  const lo=Math.min(g0.x0,g0.x1),hi=Math.max(g0.x0,g0.x1),la=Math.min(g0.y0,g0.y1),ha=Math.max(g0.y0,g0.y1);
+  overlay=L.imageOverlay(cv.toDataURL(),[[la-dy,lo-dx],[ha+dy,hi+dx]],{opacity:1,className:'cells'}).addTo(map);
+  base.setOpacity(0);
+  const span=hours?'the last '+(hours<72?hours+' hours':hours/24+' days'):esc($('from').value)+' to '+esc($('to').value);
+  $('panel').innerHTML='<h2>Rain over '+span+'</h2><p>Each coloured square shows the total that fell there ('+used+' of '+ps.length+' periods found). The wettest square on screen got <b>'+mx.toFixed(1)+' mm</b>. Tap any spot for its numbers and a wet-or-dry call.</p>';
+}
+$('show').addEventListener('click',showArea);
+$('clear').addEventListener('click',()=>{if(overlay){overlay.remove();overlay=null}shown=false;base.setOpacity(.45);if(marker){marker.remove();marker=null}lastTap=null});
+function rerun(){if(lastTap)check(...lastTap);if(shown)showArea()}
+
+// my location
+$('loc').addEventListener('click',()=>{
+  if(!navigator.geolocation){$('panel').innerHTML='<h2>Location not available</h2><p>This browser can’t share its location. Zoom and tap instead.</p>';return}
+  $('loc').disabled=true;
+  navigator.geolocation.getCurrentPosition(p=>{$('loc').disabled=false;map.setView([p.coords.latitude,p.coords.longitude],10);check(p.coords.latitude,p.coords.longitude)},
+    ()=>{$('loc').disabled=false;$('panel').innerHTML='<h2>Couldn’t get your location</h2><p>Allow location for this page in your browser settings, or zoom in and tap your trails.</p>'},{timeout:15000,maximumAge:600000});
 });
 
-// ---- area total via OGC API Coverages (CoverageJSON) ----
-let overlay=null;
-function axisVals(ax){
-  if(ax.values)return ax.values;
-  const out=[];for(let i=0;i<ax.num;i++)out.push(ax.num>1?ax.start+(ax.stop-ax.start)*i/(ax.num-1):ax.start);return out;
-}
-async function grid(d,bb){
-  const u=COV+'?f=json&bbox='+bb.join(',')+'&datetime='+tstr(d);
-  const ac=new AbortController();const to=setTimeout(()=>ac.abort(),90000);
-  try{const r=await fetch(u,{signal:ac.signal});if(!r.ok)throw new Error(r.status);
-  var c=await r.json()}finally{clearTimeout(to)}
-  const xs=axisVals(c.domain.axes.x),ys=axisVals(c.domain.axes.y);
-  const key=Object.keys(c.ranges)[0];const rg=c.ranges[key];
-  return {xs,ys,vals:rg.values,names:rg.axisNames||['y','x']};
-}
-function colour(v){
-  if(v==null||v<0.2)return null;
-  const st=[[0.2,[200,235,255]],[5,[110,190,250]],[15,[30,120,230]],[30,[20,60,180]],[60,[120,40,180]],[120,[230,40,120]],[250,[255,140,0]]];
-  for(let i=1;i<st.length;i++)if(v<st[i][0]){const[a,ca]=st[i-1],[b,cb]=st[i];const t=(v-a)/(b-a);return ca.map((x,k)=>Math.round(x+(cb[k]-x)*t))}
-  return st[st.length-1][1];
-}
-$('total').addEventListener('click',async()=>{
-  const ds=days();if(!ds.length)return;
-  if(ds.length>62){$('panel').innerHTML='<h2>Too many days</h2><p>For the area map, pick 62 days or fewer. Tapping a single spot works for longer periods.</p>';return}
-  const b=map.getBounds();
-  if(b.getEast()-b.getWest()>12||b.getNorth()-b.getSouth()>8){$('panel').innerHTML='<h2>Zoom in first</h2><p>The area total downloads every grid square on screen for every day, so it only works on a smaller area, about the size of a region or a few cities. Zoom in a few steps and press “Map total” again. Tapping a single spot works at any zoom.</p>';return}
-  const bb=[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].map(v=>+v.toFixed(3));
-  $('total').disabled=true;
-  $('panel').innerHTML='<h2>Area total</h2><p id="prog" class="note">Fetching 0 / '+ds.length+' days…</p>';
-  try{
-    const gs=await pool(ds,4,d=>grid(d,bb),(k,n)=>{if($('prog'))$('prog').textContent='Fetching '+k+' / '+n+' days…'});
-    const g0=gs.find(g=>g);if(!g0)throw new Error('no data');
-    const geo=g0.xs.every(v=>v>=-360&&v<=360)&&g0.ys.every(v=>v>=-90&&v<=90);
-    if(!geo)throw new Error('grid is not in latitude/longitude');
-    const W=g0.xs.length,H=g0.ys.length,sum=new Float64Array(W*H),cnt=new Uint16Array(W*H);
-    let used=0;
-    for(const g of gs){if(!g||g.xs.length!==W||g.ys.length!==H)continue;used++;
-      for(let i=0;i<W*H;i++){const v=g.vals[i];if(v!=null&&isFinite(v)){sum[i]+=Math.max(0,v);cnt[i]++}}}
-    // index order: axisNames like [t?,y,x]; with one time step, y-major
-    const cv=document.createElement('canvas');cv.width=W;cv.height=H;const cx=cv.getContext('2d');const im=cx.createImageData(W,H);
-    const yDesc=g0.ys[0]>g0.ys[H-1];
-    let mx=0;
-    for(let yy=0;yy<H;yy++)for(let xx=0;xx<W;xx++){
-      const i=yy*W+xx;const v=cnt[i]?sum[i]:null;if(v!=null)mx=Math.max(mx,v);
-      const c=colour(v);const row=yDesc?yy:H-1-yy;const o=(row*W+xx)*4;
-      if(c){im.data[o]=c[0];im.data[o+1]=c[1];im.data[o+2]=c[2];im.data[o+3]=190}
-    }
-    cx.putImageData(im,0,0);
-    if(overlay)overlay.remove();
-    const dx=(g0.xs[W-1]-g0.xs[0])/Math.max(1,W-1)/2,dy=Math.abs(g0.ys[H-1]-g0.ys[0])/Math.max(1,H-1)/2;
-    const lo=Math.min(...[g0.xs[0],g0.xs[W-1]]),hi=Math.max(g0.xs[0],g0.xs[W-1]);
-    const la=Math.min(g0.ys[0],g0.ys[H-1]),ha=Math.max(g0.ys[0],g0.ys[H-1]);
-    overlay=L.imageOverlay(cv.toDataURL(),[[la-dy,lo-dx],[ha+dy,hi+dx]],{opacity:.85}).addTo(map);
-    wms.setOpacity(0);
-    $('panel').innerHTML='<h2>Area total</h2><p>Coloured by total precipitation from '+esc(ds[0])+' to '+esc(ds[ds.length-1])+' ('+used+' of '+ds.length+' days found). Wettest spot on screen: <b>'+mx.toFixed(1)+' mm</b>. Light blue is a few mm, dark blue 30+, purple 60+, pink 120+, orange 250+. Tap any spot for its exact total.</p>';
-  }catch(err){
-    $('panel').innerHTML='<h2>Area total didn’t work</h2><p class="note">'+esc(err.message)+'. Tapping single spots still works. Try zooming in to a smaller area and pressing “Map total” again.</p>';
-  }
-  $('total').disabled=false;
-});
-$('clear').addEventListener('click',()=>{if(overlay){overlay.remove();overlay=null}wms.setOpacity(.65)});
+findLatest();
 }
 </script>
 </body>
