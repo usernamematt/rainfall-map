@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rainfall map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1220);--ink:light-dark(#0b1220,#e8eefc);--band:#0b3d91;--acc:#00a3e0;--soft:light-dark(#eef4ff,#14203a)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+header{background:var(--band);color:#fff;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end}
+header h1{font-size:20px;margin:0 auto 0 0;line-height:1.1;align-self:center}
+label{font-size:13px;display:flex;flex-direction:column;gap:2px}
+input,button,select{font:inherit;font-size:16px;border-radius:8px;border:0;padding:8px 10px;min-height:44px}
+button{background:var(--acc);color:#002;font-weight:600;cursor:pointer}
+button.ghost{background:#ffffff22;color:#fff}
+button:disabled{opacity:.5}
+#map{flex:1;min-height:300px}
+#dayrow{display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--soft);font-size:14px}
+#dayrow input{flex:1;padding:0}
+#panel{padding:10px 12px;background:var(--soft);max-height:42vh;overflow:auto;font-size:15px}
+#panel h2{font-size:18px;margin:0 0 4px}
+.big{font-size:32px;font-weight:700;color:var(--acc)}
+.bars{display:grid;gap:2px;margin-top:6px}
+.bar{display:grid;grid-template-columns:5.5em 1fr 4em;gap:6px;align-items:center;font-size:13px}
+.bar i{display:block;height:12px;background:var(--acc);border-radius:3px}
+.bar span:last-child{text-align:right}
+.note{font-size:13px;opacity:.75}
+#legend{position:absolute;right:8px;bottom:24px;z-index:500;background:#fff;border-radius:8px;padding:4px;display:none}
+#legend img{display:block;max-height:180px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Rainfall map</h1>
+  <label>From<input type="date" id="from"></label>
+  <label>To<input type="date" id="to"></label>
+  <button id="total" title="Add up every day in the range for the area on screen">Map total</button>
+  <button id="clear" class="ghost">Clear total</button>
+</header>
+<div id="dayrow"><span>Day:</span><input type="range" id="day" min="0" max="0" value="0" aria-label="Day to show"><span id="daylbl"></span></div>
+<div style="position:relative;flex:1;display:flex"><div id="map"></div><div id="legend"><img id="legimg" alt="Legend, mm"></div></div>
+<div id="panel">
+  <h2>Tap the map</h2>
+  <p class="note">Tap anywhere to add up rain for that spot over the dates above. Slide “Day” to see each day's map, or press “Map total” to colour the whole area on screen by its total. Data: Environment and Climate Change Canada, Regional Deterministic Precipitation Analysis (CaPA‑RDPA, 10 km). Each day is the 24 h ending 12:00 UTC, and includes snow as melted water.</p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const WMS='https://geo.weather.gc.ca/geomet';
+const LAYER='RDPA.24F_PR';
+const COV='https://api.weather.gc.ca/collections/weather:rdpa:10km:24f/coverage';
+const $=i=>document.getElementById(i);
+const pad=n=>String(n).padStart(2,'0');
+const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// default: last 7 days ending yesterday
+const today=new Date();
+const y=new Date(today);y.setDate(y.getDate()-1);
+const s=new Date(y);s.setDate(s.getDate()-6);
+$('from').value=ymd(s);$('to').value=ymd(y);$('to').max=ymd(today);$('from').min='2012-10-03';
+
+function days(){
+  const a=$('from').value,b=$('to').value;if(!a||!b)return[];
+  const out=[];let d=new Date(a+'T12:00:00Z');const e=new Date(b+'T12:00:00Z');
+  while(d<=e&&out.length<400){out.push(d.toISOString().slice(0,10));d=new Date(d.getTime()+864e5)}
+  return out;
+}
+const tstr=d=>d+'T12:00:00Z';
+
+const map=L.map('map',{zoomControl:true}).setView([53,-98],4);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:12,subdomains:'abcd',attribution:'© OpenStreetMap, © CARTO | Data: ECCC MSC GeoMet'}).addTo(map);
+const wms=L.tileLayer.wms(WMS,{layers:LAYER,format:'image/png',transparent:true,version:'1.3.0',opacity:.65,attribution:'ECCC'}).addTo(map);
+$('legimg').src=WMS+'?version=1.3.0&service=WMS&request=GetLegendGraphic&sld_version=1.1.0&layer='+LAYER+'&format=image/png';
+$('legimg').onload=()=>$('legend').style.display='block';
+
+let dlist=[];
+function setRange(){
+  dlist=days();
+  $('day').max=Math.max(0,dlist.length-1);$('day').value=$('day').max;showDay();
+}
+function showDay(){
+  const d=dlist[+$('day').value];if(!d)return;
+  $('daylbl').textContent=d;wms.setParams({time:tstr(d)});
+}
+$('day').addEventListener('input',showDay);
+$('from').addEventListener('change',setRange);$('to').addEventListener('change',setRange);
+setRange();
+
+async function pool(items,n,fn,progress){
+  const res=new Array(items.length);let i=0,done=0;
+  await Promise.all(Array.from({length:Math.min(n,items.length)},async()=>{
+    while(i<items.length){const k=i++;try{res[k]=await fn(items[k])}catch(e){res[k]=null}progress&&progress(++done,items.length)}
+  }));return res;
+}
+
+// ---- point total via WMS GetFeatureInfo ----
+let marker=null,pointRun=0;
+async function valueAt(lat,lon,d){
+  const b=[lat-0.05,lon-0.05,lat+0.05,lon+0.05].join(',');
+  const u=WMS+'?service=WMS&version=1.3.0&request=GetFeatureInfo&layers='+LAYER+'&query_layers='+LAYER+'&crs=EPSG:4326&bbox='+b+'&width=3&height=3&i=1&j=1&info_format=application/json&time='+tstr(d);
+  const r=await fetch(u);if(!r.ok)throw new Error(r.status);
+  const j=await r.json();const v=j.features?.[0]?.properties?.value;
+  const n=parseFloat(v);return isFinite(n)?Math.max(0,n):null;
+}
+map.on('click',async e=>{
+  const {lat,lng}=e.latlng;const run=++pointRun;const ds=days();
+  if(!ds.length)return;
+  if(marker)marker.remove();
+  marker=L.circleMarker(e.latlng,{radius:8,color:'#0b3d91',weight:3,fillColor:'#00a3e0',fillOpacity:.9}).addTo(map);
+  const p=$('panel');
+  p.innerHTML='<h2>'+lat.toFixed(3)+', '+lng.toFixed(3)+'</h2><p id="prog" class="note">Fetching 0 / '+ds.length+' days…</p>';
+  const vals=await pool(ds,6,d=>valueAt(lat,lng,d),(k,n)=>{if(run===pointRun&&$('prog'))$('prog').textContent='Fetching '+k+' / '+n+' days…'});
+  if(run!==pointRun)return;
+  const ok=vals.filter(v=>v!=null);const tot=ok.reduce((a,b)=>a+b,0);const mx=Math.max(1,...ok);
+  const missing=vals.length-ok.length;
+  p.innerHTML='<h2>'+lat.toFixed(3)+', '+lng.toFixed(3)+'</h2>'+
+   '<div class="big">'+tot.toFixed(1)+' mm</div>'+
+   '<div class="note">'+esc(ds[0])+' to '+esc(ds[ds.length-1])+' ('+ds.length+' days'+(missing?', '+missing+' days had no data and are left out':'')+')</div>'+
+   '<div class="bars">'+ds.map((d,i)=>{const v=vals[i];return '<div class="bar"><span>'+esc(d.slice(5))+'</span><i style="width:'+(v==null?0:(v/mx*100))+'%"></i><span>'+(v==null?'–':v.toFixed(1))+'</span></div>'}).join('')+'</div>';
+  marker.bindTooltip(tot.toFixed(1)+' mm').openTooltip();
+});
+
+// ---- area total via OGC API Coverages (CoverageJSON) ----
+let overlay=null;
+function axisVals(ax){
+  if(ax.values)return ax.values;
+  const out=[];for(let i=0;i<ax.num;i++)out.push(ax.num>1?ax.start+(ax.stop-ax.start)*i/(ax.num-1):ax.start);return out;
+}
+async function grid(d,bb){
+  const u=COV+'?f=json&bbox='+bb.join(',')+'&datetime='+tstr(d);
+  const r=await fetch(u);if(!r.ok)throw new Error(r.status);
+  const c=await r.json();
+  const xs=axisVals(c.domain.axes.x),ys=axisVals(c.domain.axes.y);
+  const key=Object.keys(c.ranges)[0];const rg=c.ranges[key];
+  return {xs,ys,vals:rg.values,names:rg.axisNames||['y','x']};
+}
+function colour(v){
+  if(v==null||v<0.2)return null;
+  const st=[[0.2,[200,235,255]],[5,[110,190,250]],[15,[30,120,230]],[30,[20,60,180]],[60,[120,40,180]],[120,[230,40,120]],[250,[255,140,0]]];
+  for(let i=1;i<st.length;i++)if(v<st[i][0]){const[a,ca]=st[i-1],[b,cb]=st[i];const t=(v-a)/(b-a);return ca.map((x,k)=>Math.round(x+(cb[k]-x)*t))}
+  return st[st.length-1][1];
+}
+$('total').addEventListener('click',async()=>{
+  const ds=days();if(!ds.length)return;
+  if(ds.length>62){$('panel').innerHTML='<h2>Too many days</h2><p>For the area map, pick 62 days or fewer. Tapping a single spot works for longer periods.</p>';return}
+  const b=map.getBounds();const bb=[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].map(v=>+v.toFixed(3));
+  $('total').disabled=true;
+  $('panel').innerHTML='<h2>Area total</h2><p id="prog" class="note">Fetching 0 / '+ds.length+' days…</p>';
+  try{
+    const gs=await pool(ds,4,d=>grid(d,bb),(k,n)=>{if($('prog'))$('prog').textContent='Fetching '+k+' / '+n+' days…'});
+    const g0=gs.find(g=>g);if(!g0)throw new Error('no data');
+    const geo=g0.xs.every(v=>v>=-360&&v<=360)&&g0.ys.every(v=>v>=-90&&v<=90);
+    if(!geo)throw new Error('grid is not in latitude/longitude');
+    const W=g0.xs.length,H=g0.ys.length,sum=new Float64Array(W*H),cnt=new Uint16Array(W*H);
+    let used=0;
+    for(const g of gs){if(!g||g.xs.length!==W||g.ys.length!==H)continue;used++;
+      for(let i=0;i<W*H;i++){const v=g.vals[i];if(v!=null&&isFinite(v)){sum[i]+=Math.max(0,v);cnt[i]++}}}
+    // index order: axisNames like [t?,y,x]; with one time step, y-major
+    const cv=document.createElement('canvas');cv.width=W;cv.height=H;const cx=cv.getContext('2d');const im=cx.createImageData(W,H);
+    const yDesc=g0.ys[0]>g0.ys[H-1];
+    let mx=0;
+    for(let yy=0;yy<H;yy++)for(let xx=0;xx<W;xx++){
+      const i=yy*W+xx;const v=cnt[i]?sum[i]:null;if(v!=null)mx=Math.max(mx,v);
+      const c=colour(v);const row=yDesc?yy:H-1-yy;const o=(row*W+xx)*4;
+      if(c){im.data[o]=c[0];im.data[o+1]=c[1];im.data[o+2]=c[2];im.data[o+3]=190}
+    }
+    cx.putImageData(im,0,0);
+    if(overlay)overlay.remove();
+    const dx=(g0.xs[W-1]-g0.xs[0])/Math.max(1,W-1)/2,dy=Math.abs(g0.ys[H-1]-g0.ys[0])/Math.max(1,H-1)/2;
+    const lo=Math.min(...[g0.xs[0],g0.xs[W-1]]),hi=Math.max(g0.xs[0],g0.xs[W-1]);
+    const la=Math.min(g0.ys[0],g0.ys[H-1]),ha=Math.max(g0.ys[0],g0.ys[H-1]);
+    overlay=L.imageOverlay(cv.toDataURL(),[[la-dy,lo-dx],[ha+dy,hi+dx]],{opacity:.85}).addTo(map);
+    wms.setOpacity(0);
+    $('panel').innerHTML='<h2>Area total</h2><p>Coloured by total precipitation from '+esc(ds[0])+' to '+esc(ds[ds.length-1])+' ('+used+' of '+ds.length+' days found). Wettest spot on screen: <b>'+mx.toFixed(1)+' mm</b>. Light blue is a few mm, dark blue 30+, purple 60+, pink 120+, orange 250+. Tap any spot for its exact total.</p>';
+  }catch(err){
+    $('panel').innerHTML='<h2>Area total didn’t work</h2><p class="note">'+esc(err.message)+'. Tapping single spots still works. Try zooming in to a smaller area and pressing “Map total” again.</p>';
+  }
+  $('total').disabled=false;
+});
+$('clear').addEventListener('click',()=>{if(overlay){overlay.remove();overlay=null}wms.setOpacity(.65)});
+}
+</script>
+</body>
+</html>
