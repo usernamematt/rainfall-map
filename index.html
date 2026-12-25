@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Trail rain check</title>
+<title>Rain and snow check</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1410);--ink:light-dark(#17201a,#e9efe9);--band:#1f3a2b;--acc:#f28c28;--soft:light-dark(#f2f5f0,#18221b);--line:light-dark(#d9e0d6,#2c3a30)}
@@ -21,9 +21,10 @@ button:disabled{opacity:.5}
 <style>
 header{background:var(--band);color:#fff;padding:10px 12px 8px;display:grid;gap:8px}
 header h1{font-size:20px;margin:0;line-height:1.1}
-#chips{display:flex;gap:6px;overflow-x:auto}
-#chips button{background:#ffffff1f;color:#fff;flex:none;padding:8px 12px}
-#chips button[aria-pressed=true]{background:var(--acc);color:#1b1205}
+.row{display:flex;gap:6px;overflow-x:auto}
+.row button{background:#ffffff1f;color:#fff;flex:none;padding:8px 12px}
+.row button[aria-pressed=true]{background:var(--acc);color:#1b1205}
+#modes button[aria-pressed=true]{background:#fff;color:var(--band)}
 #dates{display:none;gap:8px;flex-wrap:wrap}
 #dates.on{display:flex}
 #dates label{font-size:13px;display:flex;flex-direction:column;gap:2px}
@@ -32,10 +33,16 @@ header h1{font-size:20px;margin:0;line-height:1.1}
 #show{background:var(--acc);color:#1b1205}
 #loc,#clear{background:#ffffff1f;color:#fff}
 #fresh{font-size:13px;opacity:.85}
+.hide{display:none!important}
 </style>
 <header>
-  <h1>Trail rain check</h1>
-  <div id="chips" role="group" aria-label="Time window">
+  <h1>Rain and snow check</h1>
+  <div id="modes" class="row" role="group" aria-label="What to show">
+    <button data-m="total" aria-pressed="true">Rain and snow totals</button>
+    <button data-m="snow" aria-pressed="false">Snow on ground now</button>
+    <button data-m="ground" aria-pressed="false">Ground wetness now</button>
+  </div>
+  <div id="chips" class="row" role="group" aria-label="Time window">
     <button data-h="24" aria-pressed="false">24 h</button>
     <button data-h="48" aria-pressed="true">48 h</button>
     <button data-h="72" aria-pressed="false">3 days</button>
@@ -43,16 +50,20 @@ header h1{font-size:20px;margin:0;line-height:1.1}
     <button data-h="0" aria-pressed="false">Dates…</button>
   </div>
   <div id="dates"><label>From<input type="date" id="from"></label><label>To<input type="date" id="to"></label></div>
-  <div id="acts"><button id="show">Show rain on map</button><button id="loc">My location</button><button id="clear">Clear</button></div>
+  <div id="units" class="row" role="group" aria-label="Show totals as">
+    <button data-u="mm" aria-pressed="true">As rain (mm of water)</button>
+    <button data-u="cm" aria-pressed="false">As snowfall (cm, estimated)</button>
+  </div>
+  <div id="acts"><button id="show">Show on map</button><button id="loc">My location</button><button id="clear">Clear</button></div>
   <div id="fresh">Checking how recent the data is…</div>
 </header>
 
 <style>
 #wrap{position:relative;flex:1;display:flex;min-height:300px}
 #map{flex:1}
-#key{position:absolute;left:8px;bottom:22px;z-index:500;background:light-dark(#fffffff0,#0f1410f0);border-radius:10px;padding:6px 8px;font-size:12px;line-height:1.35;box-shadow:0 1px 4px #0004}
+#key{position:absolute;left:8px;bottom:22px;z-index:500;background:light-dark(#fffffff0,#0f1410f0);border-radius:10px;padding:6px 8px;font-size:12px;line-height:1.35;box-shadow:0 1px 4px #0004;max-width:62%}
 #key div{display:flex;align-items:center;gap:6px}
-#key i{width:14px;height:14px;border-radius:3px;display:inline-block;border:1px solid #0002}
+#key i{width:14px;height:14px;border-radius:3px;display:inline-block;border:1px solid #0002;flex:none}
 .leaflet-image-layer.cells{image-rendering:pixelated}
 </style>
 <div id="wrap"><div id="map"></div><div id="key" aria-label="Colour key"></div></div>
@@ -61,100 +72,147 @@ header h1{font-size:20px;margin:0;line-height:1.1}
 #panel{padding:10px 12px 14px;background:var(--soft);max-height:45vh;overflow:auto;font-size:15px;border-top:1px solid var(--line)}
 #panel h2{font-size:18px;margin:0 0 4px}
 .verdict{font-size:26px;font-weight:800;line-height:1.15;margin:2px 0 4px}
-.v-dry{color:light-dark(#9a6a00,#f0c040)}.v-damp{color:light-dark(#2f7d32,#6fd16f)}.v-wet{color:light-dark(#1658c4,#6ea8ff)}
+.v-dry{color:light-dark(#9a6a00,#f0c040)}.v-damp{color:light-dark(#2f7d32,#6fd16f)}.v-wet{color:light-dark(#1658c4,#6ea8ff)}.v-snow{color:light-dark(#3a5fb0,#9cc0ff)}
 .figs{display:flex;gap:16px;flex-wrap:wrap;margin:4px 0}
 .figs b{display:block;font-size:22px}
 .figs span{font-size:13px;opacity:.75}
 .bars{display:grid;gap:2px;margin-top:8px}
-.bar{display:grid;grid-template-columns:9em 1fr 3em;gap:6px;align-items:center;font-size:13px}
+.bar{display:grid;grid-template-columns:9em 1fr 3.5em;gap:6px;align-items:center;font-size:13px}
 .bar i{display:block;height:12px;border-radius:3px}
 .bar span:last-child{text-align:right}
 .note{font-size:13px;opacity:.75;margin:6px 0 0}
 </style>
 <div id="panel">
-  <h2>Zoom into your trails</h2>
-  <p>Tap a trail area to see how much rain fell there and a rough wet-or-dry call, or press “Show rain on map” to colour the area on screen. “My location” checks where you are.</p>
-  <p class="note">Data: Environment and Climate Change Canada's precipitation analysis (CaPA‑RDPA), which combines weather radar with rain gauges. Each square on the map is about 10 km across, so it shows the rain over the area, not on one trail. In cold weather it includes snow, counted as melted water.</p>
+  <h2>Zoom in and tap an area</h2>
+  <p>Tap anywhere to see how much rain and snow fell there, how much snow is on the ground and how wet the ground is. Press “Show on map” to colour the area around you. Useful for trails, fields, job sites and any outdoor plans.</p>
+  <p class="note">Data: Environment and Climate Change Canada. Totals come from its precipitation analysis, which combines weather radar, rain and snow gauges and a weather model: 2.5 km squares for the last 30 days, 10 km squares back to 2012. Snow on the ground and ground wetness come from its land-surface analysis at 2.5 km, updated every 3 hours.</p>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
 <script>
 {
 const WMS='https://geo.weather.gc.ca/geomet';
-const API='https://api.weather.gc.ca/collections/weather:rdpa:10km:';
-const H6=6*3600e3;
+const H6=6*3600e3,DAY=864e5,HR_DAYS=29;
+const L_SNOW='CaLDAS-NSRPS_2.5km_SnowDepth',L_SOIL='CaLDAS-NSRPS_2.5km_SoilLiquidWaterCont_0.075m';
 const $=i=>document.getElementById(i);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const iso=ms=>new Date(ms).toISOString().slice(0,19)+'Z';
 const when=ms=>new Date(ms).toLocaleString([], {weekday:'short',hour:'numeric'});
+const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
 
-// colour bins: clear steps, tuned for trail decisions
-const BINS=[
+// colour steps
+const RAIN=[
   {max:1,label:'Dry',sub:'under 1 mm',col:'#d8cfb4',a:70},
   {max:5,label:'Light',sub:'1–5 mm',col:'#f5d000',a:150},
   {max:10,label:'Moderate',sub:'5–10 mm',col:'#35b04a',a:150},
   {max:20,label:'Wet',sub:'10–20 mm',col:'#1e6fe0',a:155},
   {max:40,label:'Very wet',sub:'20–40 mm',col:'#7b2cbf',a:160},
   {max:Infinity,label:'Soaked',sub:'40 mm +',col:'#d62828',a:165}];
-const binOf=(v,bins=BINS)=>bins.find(b=>v<b.max);
-const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
-function drawKey(bins,title){$('key').innerHTML=(title?'<div style="font-weight:700">'+title+'</div>':'')+bins.map(b=>'<div><i style="background:'+b.col+'"></i>'+b.label+' <span style="opacity:.7">'+b.sub+'</span></div>').join('')}
-drawKey(BINS);
-// for long date ranges, spread the same colours over what actually fell on screen
-function longBins(lo,hi){
+const SNOWFALL=[
+  {max:1,label:'None',sub:'under 1 cm',col:'#d8cfb4',a:70},
+  {max:5,label:'Light',sub:'1–5 cm',col:'#bfe3ff',a:170},
+  {max:10,label:'Moderate',sub:'5–10 cm',col:'#6fb6ff',a:170},
+  {max:20,label:'Heavy',sub:'10–20 cm',col:'#2f74e0',a:170},
+  {max:40,label:'Very heavy',sub:'20–40 cm',col:'#6a2bb0',a:170},
+  {max:Infinity,label:'Huge',sub:'40 cm +',col:'#c2185b',a:175}];
+const DEPTH=[
+  {max:1,label:'Bare',sub:'under 1 cm',col:'#c9b48a',a:90},
+  {max:5,label:'Patchy',sub:'1–5 cm',col:'#e3f1ff',a:180},
+  {max:15,label:'Covered',sub:'5–15 cm',col:'#9fd0ff',a:180},
+  {max:30,label:'Deep',sub:'15–30 cm',col:'#4f8fe8',a:180},
+  {max:60,label:'Very deep',sub:'30–60 cm',col:'#2a4fb8',a:185},
+  {max:Infinity,label:'Huge',sub:'60 cm +',col:'#6a2bb0',a:190}];
+const SOIL=[
+  {max:15,label:'Dry',sub:'under 15% water',col:'#c8a165',a:160},
+  {max:22,label:'Slightly moist',sub:'15–22%',col:'#e8d27a',a:160},
+  {max:30,label:'Moist',sub:'22–30%',col:'#8cc56b',a:160},
+  {max:38,label:'Wet',sub:'30–38%',col:'#2f8fd0',a:165},
+  {max:Infinity,label:'Saturated',sub:'38% +',col:'#1b3fa0',a:170}];
+const binOf=(v,bins)=>bins.find(b=>v<b.max);
+function drawKey(bins,title){$('key').innerHTML=(title?'<div style="font-weight:700">'+esc(title)+'</div>':'')+bins.map(b=>'<div><i style="background:'+b.col+'"></i>'+esc(b.label)+(b.sub?' <span style="opacity:.7">'+esc(b.sub)+'</span>':'')+'</div>').join('')}
+function longBins(lo,hi,unit,palette){
   const raw=Math.max(1,(hi-lo)/6),p=10**Math.floor(Math.log10(raw)),m=raw/p,step=(m<=1?1:m<=2?2:m<=2.5?2.5:m<=5?5:10)*p;
   const start=Math.floor(lo/step)*step,out=[];
-  for(let k=0;k<6;k++){const a=start+k*step,b=k===5?Infinity:a+step;out.push({max:b,label:k===5?Math.round(a)+' mm +':Math.round(a)+'–'+Math.round(b)+' mm',sub:'',col:BINS[k].col,a:BINS[k].a<100?110:BINS[k].a})}
+  for(let k=0;k<6;k++){const a=start+k*step,b=k===5?Infinity:a+step;out.push({max:b,label:k===5?Math.round(a)+' '+unit+' +':Math.round(a)+'–'+Math.round(b)+' '+unit,sub:'',col:palette[k].col,a:Math.max(110,palette[k].a)})}
   return out;
 }
 
 // state
-let hours=48,latest=null;
+let mode='total',hours=48,units=([10,11,0,1,2,3].includes(new Date().getMonth()))?'cm':'mm',latest=null;
 const today=new Date();const yd=new Date(today);yd.setDate(yd.getDate()-1);const wk=new Date(yd);wk.setDate(wk.getDate()-6);
 $('from').value=ymd(wk);$('to').value=ymd(yd);$('to').max=ymd(today);$('from').min='2012-10-03';
+const press=(sel,el)=>{for(const o of document.querySelectorAll(sel+' button'))o.setAttribute('aria-pressed',o===el)};
+press('#units',document.querySelector('#units [data-u='+units+']'));
 
-for(const b of document.querySelectorAll('#chips button'))b.addEventListener('click',()=>{
-  for(const o of document.querySelectorAll('#chips button'))o.setAttribute('aria-pressed',o===b);
-  hours=+b.dataset.h;$('dates').classList.toggle('on',hours===0);rerun();
-});
+function totalBins(){return units==='cm'?SNOWFALL:RAIN}
+function fmtTot(mm){return units==='cm'?(mm.toFixed(mm<10?1:0)+' cm'):(mm.toFixed(1)+' mm')}
+function setMode(m){
+  mode=m;
+  for(const id of ['chips','units'])$(id).classList.toggle('hide',m!=='total');
+  $('dates').classList.toggle('on',m==='total'&&hours===0);
+  base.setParams({layers:m==='snow'?L_SNOW:m==='ground'?L_SOIL:'RDPA.24P_PR'});base.setOpacity(.45);
+  if(overlay){overlay.remove();overlay=null}
+  drawKey(m==='snow'?DEPTH:m==='ground'?SOIL:totalBins(),m==='snow'?'Snow on the ground':m==='ground'?'Ground wetness (top 7 cm)':(units==='cm'?'Snowfall (estimated)':'Rain and melted snow'));
+  shown=m!=='total';rerun();
+}
+for(const b of document.querySelectorAll('#modes button'))b.addEventListener('click',()=>{press('#modes',b);setMode(b.dataset.m)});
+for(const b of document.querySelectorAll('#chips button'))b.addEventListener('click',()=>{press('#chips',b);hours=+b.dataset.h;$('dates').classList.toggle('on',hours===0);rerun()});
+for(const b of document.querySelectorAll('#units button'))b.addEventListener('click',()=>{press('#units',b);units=b.dataset.u;drawKey(totalBins(),units==='cm'?'Snowfall (estimated)':'Rain and melted snow');rerun()});
 $('from').addEventListener('change',rerun);$('to').addEventListener('change',rerun);
 
 // map
 const map=L.map('map').setView([52,-100],4);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:15,attribution:'© OpenStreetMap contributors | Rain: ECCC MSC GeoMet'}).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:15,attribution:'© OpenStreetMap contributors | Data: ECCC MSC GeoMet'}).addTo(map);
 const base=L.tileLayer.wms(WMS,{layers:'RDPA.24P_PR',format:'image/png',transparent:true,version:'1.3.0',opacity:.45}).addTo(map);
 
-// periods to add up: 6-hour pieces for the quick windows, whole days for a date range
+// periods to add up. 2.5 km layers first where they exist (last 30 days), then 10 km.
 function periods(){
+  const hrOK=t=>t>Date.now()-HR_DAYS*DAY;
   if(hours){
     if(!latest)return[];
-    const n=hours/6,out=[];
-    for(let k=0;k<n;k++){const t=latest-k*H6;out.push({t,hrs:6,lay:['RDPA.6F_PR','RDPA.6P_PR'],cov:['6f','6p'],lbl:when(t-H6)+'–'+new Date(t).toLocaleTimeString([], {hour:'numeric'})})}
+    const out=[];
+    for(let k=0;k<hours/6;k++){const t=latest-k*H6;out.push({t,hrs:6,hr:hrOK(t),
+      hrL:['HRDPA_2.5km_Precip-Accum6h','HRDPA-Prelim_2.5km_Precip-Accum6h'],loL:['RDPA.6F_PR','RDPA.6P_PR'],
+      lbl:when(t-H6)+'–'+new Date(t).toLocaleTimeString([], {hour:'numeric'})})}
     return out;
   }
   const a=$('from').value,b=$('to').value;if(!a||!b)return[];
   const out=[];let t=Date.parse(a+'T12:00:00Z');const e=Date.parse(b+'T12:00:00Z');
-  while(t<=e&&out.length<400){out.push({t,hrs:24,lay:['RDPA.24F_PR','RDPA.24P_PR'],cov:['24f','24p'],lbl:new Date(t).toISOString().slice(5,10)});t+=864e5}
+  while(t<=e&&out.length<400){out.push({t,hrs:24,hr:hrOK(t),
+    hrL:['HRDPA_2.5km_Precip-Accum24h-T12Z','HRDPA-Prelim_2.5km_Precip-Accum24h-T12Z'],loL:['RDPA.24F_PR','RDPA.24P_PR'],
+    lbl:new Date(t).toLocaleDateString([], {month:'short',day:'numeric',timeZone:'UTC'})});t+=DAY}
   return out.reverse();
 }
 
-async function withTimeout(url,ms){
+async function withTimeout(url,ms,bin){
   const ac=new AbortController();const to=setTimeout(()=>ac.abort(),ms);
-  try{const r=await fetch(url,{signal:ac.signal});if(!r.ok)throw new Error('HTTP '+r.status);return await r.text()}finally{clearTimeout(to)}
+  try{const r=await fetch(url,{signal:ac.signal});if(!r.ok)throw new Error('HTTP '+r.status);return bin?await r.arrayBuffer():await r.text()}finally{clearTimeout(to)}
 }
-// value at a point for one layer and time; throws if that time isn't available
+const good=v=>v!=null&&isFinite(v)&&v>=0&&v<5000;
+// value at a point; throws if that layer/time isn't available
 async function gfi(layer,t,lat,lon){
-  const b=[lat-0.05,lon-0.05,lat+0.05,lon+0.05].join(',');
-  const x=await withTimeout(WMS+'?service=WMS&version=1.3.0&request=GetFeatureInfo&layers='+layer+'&query_layers='+layer+'&crs=EPSG:4326&bbox='+b+'&width=3&height=3&i=1&j=1&info_format=application/json&time='+iso(t),30000);
+  const b=[lat-0.02,lon-0.02,lat+0.02,lon+0.02].join(',');
+  const x=await withTimeout(WMS+'?service=WMS&version=1.3.0&request=GetFeatureInfo&layers='+layer+'&query_layers='+layer+'&crs=EPSG:4326&bbox='+b+'&width=3&height=3&i=1&j=1&info_format=application/json'+(t?'&time='+iso(t):''),30000);
   if(x.trim()[0]!=='{')throw new Error('not available');
   const v=parseFloat(JSON.parse(x).features?.[0]?.properties?.value);
-  return isFinite(v)?Math.max(0,v):null;
+  return good(v)?v:null;
 }
 async function pointVal(p,lat,lon){
-  for(const l of p.lay){try{const v=await gfi(l,p.t,lat,lon);if(v!=null)return v}catch(e){}}
-  return null;
+  for(const [list,res] of [[p.hr?p.hrL:[],'2.5'],[p.loL,'10']])for(const l of list){try{const v=await gfi(l,p.t,lat,lon);if(v!=null)return {v,res}}catch(e){}}
+  return {v:null,res:null};
+}
+// raw grid for an area (GeoTIFF from the coverage service)
+async function wcs(id,t,bb,size){
+  const u=WMS+'?service=WCS&version=2.0.1&request=GetCoverage&coverageid='+id+'&subsettingcrs=EPSG:4326&outputcrs=EPSG:4326&subset=lat('+bb[1]+','+bb[3]+')&subset=long('+bb[0]+','+bb[2]+')&format=image/tiff'+(t?'&time='+iso(t):'')+(size?'&scalesize=long('+size[0]+'),lat('+size[1]+')':'');
+  const buf=await withTimeout(u,60000,true);
+  const im=await (await GeoTIFF.fromArrayBuffer(buf)).getImage();
+  const r=await im.readRasters();
+  const v=r[0];let ok=0;for(let i=0;i<v.length;i++)if(good(v[i]))ok++;
+  if(!ok)throw new Error('empty');
+  return {w:im.getWidth(),h:im.getHeight(),v,ok};
 }
 async function pool(items,n,fn,prog){
   const res=new Array(items.length);let i=0,done=0;
@@ -163,108 +221,132 @@ async function pool(items,n,fn,prog){
   }));return res;
 }
 
-// find the newest 6-hour period that has data
+// newest 6-hour period with data
 async function findLatest(){
   let t=Math.floor(Date.now()/H6)*H6;
-  for(let k=0;k<8;k++,t-=H6){
-    try{await gfi('RDPA.6P_PR',t,50,-100);latest=t;break}catch(e){}
+  outer:for(let k=0;k<8;k++,t-=H6){
+    for(const l of ['HRDPA-Prelim_2.5km_Precip-Accum6h','RDPA.6P_PR']){try{await gfi(l,t,50,-100);latest=t;break outer}catch(e){}}
   }
-  $('fresh').textContent=latest?'Rain data up to '+new Date(latest).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'})+' (updates every 6 hours)':'Couldn’t reach Environment Canada. Try again in a minute.';
+  $('fresh').textContent=latest?'Data up to '+new Date(latest).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'})+' (totals update every 6 hours)':'Couldn’t reach Environment Canada. Try again in a minute.';
   rerun();
 }
 
 // tap a spot
 let marker=null,run=0,lastTap=null;
 async function check(lat,lng){
-  lastTap=[lat,lng];const my=++run;const ps=periods();if(!ps.length)return;
+  lastTap=[lat,lng];const my=++run;const ps=periods();
   if(marker)marker.remove();
   marker=L.circleMarker([lat,lng],{radius:9,color:'#1f3a2b',weight:3,fillColor:'#f28c28',fillOpacity:1}).addTo(map);
   const p=$('panel');
-  p.innerHTML='<h2>Checking this spot…</h2><p id="prog" class="note">0 / '+ps.length+'</p>';
-  const vals=await pool(ps,6,q=>pointVal(q,lat,lng),(k,n)=>{if(my===run&&$('prog'))$('prog').textContent=k+' / '+n});
+  p.innerHTML='<h2>Checking this spot…</h2><p id="prog" class="note">0 / '+(ps.length+2)+'</p>';
+  let n=0;const tick=()=>{if(my===run&&$('prog'))$('prog').textContent=(++n)+' / '+(ps.length+2)};
+  const [res,depthM,soil]=await Promise.all([
+    pool(ps,6,q=>pointVal(q,lat,lng),tick),
+    gfi(L_SNOW,0,lat,lng).catch(()=>null).finally(tick),
+    gfi(L_SOIL,0,lat,lng).catch(()=>null).finally(tick)]);
   if(my!==run)return;
+  const vals=res.map(r=>r?r.v:null),rs=new Set(res.map(r=>r&&r.res).filter(Boolean));
+  const depth=depthM==null?null:depthM*100,soilPct=soil==null?null:soil*100;
   const sumH=h=>{let s=0,have=false;ps.forEach((q,i)=>{if(latest&&q.hrs===6&&latest-q.t<h*3600e3&&vals[i]!=null){s+=vals[i];have=true}});return have?s:null};
   const tot=vals.reduce((a,v)=>a+(v||0),0);const miss=vals.filter(v=>v==null).length;
+  // overall call
   let verdict='',cls='',why='';
-  if(hours){
-    const d24=sumH(24),d48=hours>=48?sumH(48):null,d72=hours>=72?sumH(72):null;
-    if((d24??0)>=5||(d48??0)>=10){verdict='Likely wet';cls='v-wet'}
-    else if((d24??0)>=1||(d48??0)>=4||(d72??0)>=8){verdict='Possibly damp';cls='v-damp'}
+  if(depth!=null&&depth>=2){verdict='Snow covered';cls='v-snow';why='About '+depth.toFixed(0)+' cm of snow on the ground.'}
+  else if(hours&&ps.length){
+    const d24=sumH(24)??0,d48=hours>=48?(sumH(48)??0):0,d72=hours>=72?(sumH(72)??0):0,sp=soilPct??0;
+    if(d24>=5||d48>=10||sp>=33){verdict='Likely wet';cls='v-wet'}
+    else if(d24>=1||d48>=4||d72>=8||sp>=27){verdict='Possibly damp';cls='v-damp'}
     else{verdict='Likely dry';cls='v-dry'}
     const li=ps.findIndex((q,i)=>vals[i]!=null&&vals[i]>=1);
-    why=li<0?'No 6-hour period with 1 mm or more in this window.':'Last 1 mm+ of rain: '+esc(ps[li].lbl)+' ('+vals[li].toFixed(1)+' mm), about '+Math.round((Date.now()-ps[li].t)/3600e3)+' h ago.';
+    why=li<0?'No 6-hour period with 1 mm or more in this window.':'Last 1 mm+ of rain or melted snow: '+esc(ps[li].lbl)+' ('+vals[li].toFixed(1)+' mm), about '+Math.round((Date.now()-ps[li].t)/3600e3)+' h ago.';
   }
   const mx=Math.max(1,...vals.filter(v=>v!=null));
-  const figs=hours?[[24,'last 24 h'],[48,'last 48 h'],[72,'last 3 days'],[168,'last 7 days']].filter(([h])=>h<=hours).map(([h,l])=>{const v=sumH(h);return '<div><b>'+(v==null?'–':v.toFixed(1)+' mm')+'</b><span>'+l+'</span></div>'}).join(''):'<div><b>'+tot.toFixed(1)+' mm</b><span>'+esc(ps[ps.length-1].lbl)+' to '+esc(ps[0].lbl)+'</span></div>';
-  p.innerHTML=(verdict?'<div class="verdict '+cls+'">'+verdict+'</div>':'<h2>Rain total</h2>')+
-    '<div class="figs">'+figs+'</div>'+(why?'<p class="note" style="opacity:.9">'+why+'</p>':'')+
+  const figs=[];
+  if(ps.length){
+    if(hours)for(const [h,l] of [[24,'last 24 h'],[48,'last 48 h'],[72,'last 3 days'],[168,'last 7 days']]){if(h<=hours){const v=sumH(h);figs.push([v==null?'–':fmtTot(v),l])}}
+    else figs.push([fmtTot(tot),esc(ps[ps.length-1].lbl)+' to '+esc(ps[0].lbl)]);
+  }
+  figs.push([depth==null?'–':depth.toFixed(0)+' cm','snow on ground now']);
+  figs.push([soilPct==null?'–':binOf(soilPct,SOIL).label,'ground now'+(soilPct==null?'':' ('+soilPct.toFixed(0)+'% water)')]);
+  const bins=totalBins();
+  p.innerHTML=(verdict?'<div class="verdict '+cls+'">'+verdict+'</div>':'<h2>This spot</h2>')+
+    '<div class="figs">'+figs.map(([a,b])=>'<div><b>'+a+'</b><span>'+b+'</span></div>').join('')+'</div>'+(why?'<p class="note" style="opacity:.9">'+why+'</p>':'')+
+    (units==='cm'?'<p class="note">Snowfall is estimated from the water amount, using the usual rule that 1 mm of water is about 1 cm of fresh snow. If it fell as rain, read the cm as mm.</p>':'')+
     (miss?'<p class="note">'+miss+' period'+(miss>1?'s':'')+' had no data and '+(miss>1?'are':'is')+' left out.</p>':'')+
-    '<div class="bars">'+ps.map((q,i)=>{const v=vals[i];const b=v==null?null:binOf(v);return '<div class="bar"><span>'+esc(q.lbl)+'</span><i style="width:'+(v==null?0:Math.max(2,v/mx*100))+'%;background:'+(b?b.col:'transparent')+'"></i><span>'+(v==null?'–':v.toFixed(1))+'</span></div>'}).join('')+'</div>'+
-    (overlay?'':'<p class="note" style="opacity:.9"><b>Tip:</b> press “Show rain on map” to colour the area around here.</p>')+
-    '<p class="note">Rough guide only: clay soil, shade, cold and snowmelt keep trails wet longer; sandy, sunny trails dry faster. Squares are about 10 km across.</p>';
-  marker.bindTooltip(tot.toFixed(1)+' mm').openTooltip();
+    (ps.length?'<div class="bars">'+ps.map((q,i)=>{const v=vals[i];const b=v==null?null:binOf(v,bins);return '<div class="bar"><span>'+esc(q.lbl)+'</span><i style="width:'+(v==null?0:Math.max(2,v/mx*100))+'%;background:'+(b?b.col:'transparent')+'"></i><span>'+(v==null?'–':fmtTot(v))+'</span></div>'}).join('')+'</div>':'')+
+    (rs.size?'<p class="note">Totals from '+[...rs].sort().map(r=>r+' km').join(' and ')+' squares.</p>':'')+
+    '<p class="note">Rough guide only. Clay soil, shade and cold keep ground wet longer; sandy, sunny ground dries faster. Frozen ground can read as dry because its water is ice.</p>';
+  marker.bindTooltip(depth!=null&&depth>=2?depth.toFixed(0)+' cm snow':fmtTot(tot)).openTooltip();
 }
 map.on('click',e=>check(e.latlng.lat,e.latlng.lng));
 
-// colour the area on screen
-let overlay=null,shown=false;
-async function grid(p,bb){
-  for(const c of p.cov){
-    try{
-      const x=await withTimeout(API+c+'/coverage?f=json&bbox='+bb.join(',')+'&datetime='+iso(p.t),90000);
-      const j=JSON.parse(x);const ax=j.domain.axes;const r=j.ranges[Object.keys(j.ranges)[0]];
-      if(r.values.some(v=>v!=null))return {nx:ax.x.num||ax.x.values.length,ny:ax.y.num||ax.y.values.length,x0:ax.x.start??ax.x.values[0],x1:ax.x.stop??ax.x.values.at(-1),y0:ax.y.start??ax.y.values[0],y1:ax.y.stop??ax.y.values.at(-1),v:r.values};
-    }catch(e){}
-  }
-  return null;
-}
+// colour the area around the screen
+let overlay=null,shown=false,areaRun=0;
 async function showArea(){
-  const ps=periods();if(!ps.length)return;
-  if(!hours&&ps.length>62){$('panel').innerHTML='<h2>Too many days</h2><p>For the map, pick 62 days or fewer. Tapping a spot works for longer periods.</p>';return}
+  const my=++areaRun;
   const b=map.getBounds();
-  if(b.getEast()-b.getWest()>10||b.getNorth()-b.getSouth()>6){$('panel').innerHTML='<h2>Zoom in first</h2><p>Colouring the map downloads every square for every period, so it works on an area about the size of a region. Zoom in a few steps and press “Show rain on map” again. Tapping a spot works at any zoom.</p>';return}
-  // always ask for at least ~10 squares each way, even when zoomed right in
-  const cn=b.getCenter(),hx=Math.max((b.getEast()-b.getWest())*.75,0.75),hy=Math.max((b.getNorth()-b.getSouth())*.75,0.45);
+  if(b.getEast()-b.getWest()>14||b.getNorth()-b.getSouth()>9){$('panel').innerHTML='<h2>Zoom in first</h2><p>Colouring the map downloads every square on screen, so it works on an area about the size of a region or smaller. Zoom in a few steps and press “Show on map” again. Tapping a spot works at any zoom.</p>';return}
+  const cn=b.getCenter(),hx=Math.max((b.getEast()-b.getWest())*.6,0.4),hy=Math.max((b.getNorth()-b.getSouth())*.6,0.25);
   const bb=[cn.lng-hx,cn.lat-hy,cn.lng+hx,cn.lat+hy].map(v=>+v.toFixed(3));
   $('show').disabled=true;shown=true;
-  $('panel').innerHTML='<h2>Adding up rain on the map…</h2><p id="prog" class="note">0 / '+ps.length+' periods (about 10 seconds each, 4 at a time)</p>';
-  const gs=await pool(ps,4,q=>grid(q,bb),(k,n)=>{if($('prog'))$('prog').textContent=k+' / '+n+' periods'});
-  $('show').disabled=false;
-  const g0=gs.find(g=>g);
-  if(!g0){$('panel').innerHTML='<h2>No map data came back</h2><p class="note">Environment Canada may be busy. Try again, or tap a spot instead.</p>';return}
-  const W=g0.nx,H=g0.ny,sum=new Float64Array(W*H),cnt=new Uint16Array(W*H);let used=0;
-  for(const g of gs){if(!g||g.nx!==W||g.ny!==H)continue;used++;for(let i=0;i<W*H;i++){const v=g.v[i];if(v!=null&&isFinite(v)){sum[i]+=Math.max(0,v);cnt[i]++}}}
-  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const cx=cv.getContext('2d');const im=cx.createImageData(W,H);
-  const yDown=g0.y0>g0.y1;let mx=0,mn=Infinity;
-  for(let i=0;i<W*H;i++)if(cnt[i]){mx=Math.max(mx,sum[i]);mn=Math.min(mn,sum[i])}
-  const long=!hours&&ps.length>7,bins=long?longBins(mn,mx):BINS;
-  drawKey(bins,long?'Total for these dates':'');
-  for(let yy=0;yy<H;yy++)for(let xx=0;xx<W;xx++){
-    const i=yy*W+xx;if(!cnt[i])continue;const v=sum[i];
-    const bn=binOf(v,bins),c=rgb(bn.col),o=((yDown?yy:H-1-yy)*W+xx)*4;
-    im.data[o]=c[0];im.data[o+1]=c[1];im.data[o+2]=c[2];im.data[o+3]=bn.a;
+  let sum,W,H,bins,title,summary;
+  try{
+    if(mode==='total'){
+      const ps=periods();if(!ps.length){$('show').disabled=false;return}
+      if(!hours&&ps.length>62){$('panel').innerHTML='<h2>Too many days</h2><p>For the map, pick 62 days or fewer. Tapping a spot works for longer periods.</p>';$('show').disabled=false;return}
+      const useHR=ps.every(q=>q.hr);
+      $('panel').innerHTML='<h2>Adding up rain and snow…</h2><p id="prog" class="note">0 / '+ps.length+'</p>';
+      const prog=(k,n)=>{if(my===areaRun&&$('prog'))$('prog').textContent=k+' / '+n};
+      const loSize=[Math.max(4,Math.round(2*hx/0.13)),Math.max(4,Math.round(2*hy/0.09))];
+      const fetchSet=async(hr)=>pool(ps,6,async q=>{for(const id of (hr?q.hrL:q.loL)){try{return await wcs(id,q.t,bb,hr?null:loSize)}catch(e){}}return null},prog);
+      let gs=await fetchSet(useHR),res=useHR?'2.5':'10';
+      const g0=gs.find(g=>g);
+      if(useHR&&(!g0||g0.ok<g0.v.length*0.6)){gs=await fetchSet(false);res='10'}
+      const g1=gs.find(g=>g);if(!g1)throw new Error('none');
+      W=g1.w;H=g1.h;sum=new Float64Array(W*H).fill(NaN);let used=0;
+      for(const g of gs){if(!g||g.w!==W||g.h!==H)continue;used++;for(let i=0;i<W*H;i++){const v=g.v[i];if(good(v))sum[i]=(isNaN(sum[i])?0:sum[i])+v}}
+      let mn=Infinity,mx=0;for(const v of sum)if(!isNaN(v)){mn=Math.min(mn,v);mx=Math.max(mx,v)}
+      const long=!hours&&ps.length>7,unit=units==='cm'?'cm':'mm';
+      bins=long?longBins(mn,mx,unit,totalBins()):totalBins();
+      title=(units==='cm'?'Snowfall (estimated)':'Rain and melted snow')+(long?', total':'');
+      const span=hours?'the last '+(hours<72?hours+' hours':hours/24+' days'):esc($('from').value)+' to '+esc($('to').value);
+      summary='<h2>'+(units==='cm'?'Snowfall':'Rain and melted snow')+' over '+span+'</h2><p>'+res+' km squares ('+used+' of '+ps.length+' periods found). Squares range from <b>'+fmtTot(mn)+' to '+fmtTot(mx)+'</b>.'+(units==='cm'?' Snowfall is estimated as 1 cm of snow for each mm of water.':'')+(res==='10'&&!useHR?' Sharper 2.5 km squares are available for the last 30 days.':'')+' Tap any spot for its numbers.</p>';
+    }else{
+      $('panel').innerHTML='<h2>Loading…</h2>';
+      const g=await wcs(mode==='snow'?L_SNOW:L_SOIL,0,bb,null);
+      W=g.w;H=g.h;sum=new Float64Array(W*H);const f=100;
+      let mn=Infinity,mx=0;for(let i=0;i<W*H;i++){const v=g.v[i];sum[i]=good(v)?v*f:NaN;if(!isNaN(sum[i])){mn=Math.min(mn,sum[i]);mx=Math.max(mx,sum[i])}}
+      bins=mode==='snow'?DEPTH:SOIL;title=mode==='snow'?'Snow on the ground':'Ground wetness (top 7 cm)';
+      summary=mode==='snow'?'<h2>Snow on the ground now</h2><p>2.5 km squares, from 0 to <b>'+mx.toFixed(0)+' cm</b> on screen. Updated every 3 hours. Tap a spot for its numbers.</p>'
+        :'<h2>Ground wetness now</h2><p>Water in the top 7 cm of soil, 2.5 km squares ('+mn.toFixed(0)+'–'+mx.toFixed(0)+'% on screen). What counts as wet depends on the soil: clay holds more water than sand. Frozen ground reads as dry because its water is ice.</p>';
+    }
+  }catch(e){
+    $('show').disabled=false;
+    if(my===areaRun)$('panel').innerHTML='<h2>No map data came back</h2><p class="note">Environment Canada may be busy, or this area is outside its coverage. Try again, or tap a spot instead.</p>';return;
   }
+  $('show').disabled=false;
+  if(my!==areaRun)return;
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const cx=cv.getContext('2d');const im=cx.createImageData(W,H);
+  for(let i=0;i<W*H;i++){const v=sum[i];if(isNaN(v))continue;const bn=binOf(v,bins),c=rgb(bn.col),o=i*4;im.data[o]=c[0];im.data[o+1]=c[1];im.data[o+2]=c[2];im.data[o+3]=bn.a}
   cx.putImageData(im,0,0);
   if(overlay)overlay.remove();
-  const dx=(g0.x1-g0.x0)/Math.max(1,W-1)/2,dy=Math.abs(g0.y1-g0.y0)/Math.max(1,H-1)/2;
-  const lo=Math.min(g0.x0,g0.x1),hi=Math.max(g0.x0,g0.x1),la=Math.min(g0.y0,g0.y1),ha=Math.max(g0.y0,g0.y1);
-  overlay=L.imageOverlay(cv.toDataURL(),[[la-dy,lo-dx],[ha+dy,hi+dx]],{opacity:1,className:'cells'}).addTo(map);
-  base.setOpacity(0);
-  const span=hours?'the last '+(hours<72?hours+' hours':hours/24+' days'):esc($('from').value)+' to '+esc($('to').value);
-  $('panel').innerHTML='<h2>Rain over '+span+'</h2><p>Each coloured square shows the total that fell there ('+used+' of '+ps.length+' periods found). Squares range from <b>'+mn.toFixed(0)+' to '+mx.toFixed(0)+' mm</b>'+(long?', so the colour key now spreads over that range':'')+'. Tap any spot for its numbers and a wet-or-dry call.</p>';
+  overlay=L.imageOverlay(cv.toDataURL(),[[bb[1],bb[0]],[bb[3],bb[2]]],{opacity:1,className:'cells'}).addTo(map);
+  base.setOpacity(0);drawKey(bins,title);
+  $('panel').innerHTML=summary;
 }
 $('show').addEventListener('click',showArea);
-$('clear').addEventListener('click',()=>{drawKey(BINS);if(overlay){overlay.remove();overlay=null}shown=false;base.setOpacity(.45);if(marker){marker.remove();marker=null}lastTap=null});
-function rerun(){if(lastTap)check(...lastTap);if(shown)showArea()}
+$('clear').addEventListener('click',()=>{areaRun++;if(overlay){overlay.remove();overlay=null}shown=false;base.setOpacity(.45);if(marker){marker.remove();marker=null}lastTap=null;$('show').disabled=false});
+function rerun(){if(lastTap)check(...lastTap);if(shown){const b=map.getBounds();if(b.getEast()-b.getWest()<=14)showArea()}}
 
 // my location
 $('loc').addEventListener('click',()=>{
   if(!navigator.geolocation){$('panel').innerHTML='<h2>Location not available</h2><p>This browser can’t share its location. Zoom and tap instead.</p>';return}
   $('loc').disabled=true;
   navigator.geolocation.getCurrentPosition(p=>{$('loc').disabled=false;map.setView([p.coords.latitude,p.coords.longitude],10);check(p.coords.latitude,p.coords.longitude)},
-    ()=>{$('loc').disabled=false;$('panel').innerHTML='<h2>Couldn’t get your location</h2><p>Allow location for this page in your browser settings, or zoom in and tap your trails.</p>'},{timeout:15000,maximumAge:600000});
+    ()=>{$('loc').disabled=false;$('panel').innerHTML='<h2>Couldn’t get your location</h2><p>Allow location for this page in your browser settings, or zoom in and tap the spot.</p>'},{timeout:15000,maximumAge:600000});
 });
 
+setMode('total');
 findLatest();
 }
 </script>
