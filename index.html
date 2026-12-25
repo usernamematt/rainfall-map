@@ -192,6 +192,7 @@ async function check(lat,lng){
     '<div class="figs">'+figs+'</div>'+(why?'<p class="note" style="opacity:.9">'+why+'</p>':'')+
     (miss?'<p class="note">'+miss+' period'+(miss>1?'s':'')+' had no data and '+(miss>1?'are':'is')+' left out.</p>':'')+
     '<div class="bars">'+ps.map((q,i)=>{const v=vals[i];const b=v==null?null:binOf(v);return '<div class="bar"><span>'+esc(q.lbl)+'</span><i style="width:'+(v==null?0:Math.max(2,v/mx*100))+'%;background:'+(b?b.col:'transparent')+'"></i><span>'+(v==null?'–':v.toFixed(1))+'</span></div>'}).join('')+'</div>'+
+    (overlay?'':'<p class="note" style="opacity:.9"><b>Tip:</b> press “Show rain on map” to colour the area around here.</p>')+
     '<p class="note">Rough guide only: clay soil, shade, cold and snowmelt keep trails wet longer; sandy, sunny trails dry faster. Squares are about 10 km across.</p>';
   marker.bindTooltip(tot.toFixed(1)+' mm').openTooltip();
 }
@@ -214,8 +215,9 @@ async function showArea(){
   if(!hours&&ps.length>62){$('panel').innerHTML='<h2>Too many days</h2><p>For the map, pick 62 days or fewer. Tapping a spot works for longer periods.</p>';return}
   const b=map.getBounds();
   if(b.getEast()-b.getWest()>10||b.getNorth()-b.getSouth()>6){$('panel').innerHTML='<h2>Zoom in first</h2><p>Colouring the map downloads every square for every period, so it works on an area about the size of a region. Zoom in a few steps and press “Show rain on map” again. Tapping a spot works at any zoom.</p>';return}
-  const px=(b.getEast()-b.getWest())*.25,py=(b.getNorth()-b.getSouth())*.25;
-  const bb=[b.getWest()-px,b.getSouth()-py,b.getEast()+px,b.getNorth()+py].map(v=>+v.toFixed(3));
+  // always ask for at least ~10 squares each way, even when zoomed right in
+  const cn=b.getCenter(),hx=Math.max((b.getEast()-b.getWest())*.75,0.75),hy=Math.max((b.getNorth()-b.getSouth())*.75,0.45);
+  const bb=[cn.lng-hx,cn.lat-hy,cn.lng+hx,cn.lat+hy].map(v=>+v.toFixed(3));
   $('show').disabled=true;shown=true;
   $('panel').innerHTML='<h2>Adding up rain on the map…</h2><p id="prog" class="note">0 / '+ps.length+' periods (about 10 seconds each, 4 at a time)</p>';
   const gs=await pool(ps,4,q=>grid(q,bb),(k,n)=>{if($('prog'))$('prog').textContent=k+' / '+n+' periods'});
