@@ -153,13 +153,14 @@ function setMode(m){
   mode=m;
   for(const id of ['chips','units'])$(id).classList.toggle('hide',m!=='total');
   $('dates').classList.toggle('on',m==='total'&&hours===0);
+  map.invalidateSize({pan:false});
   base.setParams({layers:m==='snow'?L_SNOW:m==='ground'?L_SOIL:'RDPA.24P_PR'});base.setOpacity(.45);
   if(overlay){overlay.remove();overlay=null}
   drawKey(m==='snow'?DEPTH:m==='ground'?SOIL:totalBins(),m==='snow'?'Snow on the ground':m==='ground'?'Ground wetness (top 7 cm)':(units==='cm'?'Snowfall (estimated)':'Rain and melted snow'));
   shown=m!=='total';rerun();
 }
 for(const b of document.querySelectorAll('#modes button'))b.addEventListener('click',()=>{press('#modes',b);setMode(b.dataset.m)});
-for(const b of document.querySelectorAll('#chips button'))b.addEventListener('click',()=>{press('#chips',b);hours=+b.dataset.h;$('dates').classList.toggle('on',hours===0);rerun()});
+for(const b of document.querySelectorAll('#chips button'))b.addEventListener('click',()=>{press('#chips',b);hours=+b.dataset.h;$('dates').classList.toggle('on',hours===0);map.invalidateSize({pan:false});rerun()});
 for(const b of document.querySelectorAll('#units button'))b.addEventListener('click',()=>{press('#units',b);units=b.dataset.u;drawKey(totalBins(),units==='cm'?'Snowfall (estimated)':'Rain and melted snow');rerun()});
 $('from').addEventListener('change',rerun);$('to').addEventListener('change',rerun);
 
