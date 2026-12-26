@@ -54,6 +54,10 @@ header h1{font-size:20px;margin:0;line-height:1.1}
     <button data-u="mm" aria-pressed="true">As rain (mm of water)</button>
     <button data-u="cm" aria-pressed="false">As snowfall (cm, estimated)</button>
   </div>
+  <div id="srcs" class="row" role="group" aria-label="Map source">
+    <button data-s="analysis" aria-pressed="true">Map: analysis (radar + gauges)</button>
+    <button data-s="radar" aria-pressed="false">Map: radar only (1 km)</button>
+  </div>
   <div id="acts"><button id="show">Show on map</button><button id="loc">My location</button><button id="clear">Clear</button></div>
   <div id="fresh">Checking how recent the data is…</div>
 </header>
@@ -80,6 +84,9 @@ header h1{font-size:20px;margin:0;line-height:1.1}
 .bar{display:grid;grid-template-columns:9em 1fr 3.5em;gap:6px;align-items:center;font-size:13px}
 .bar i{display:block;height:12px;border-radius:3px}
 .bar span:last-child{text-align:right}
+.cmp{display:grid;grid-template-columns:auto auto auto;gap:2px 14px;font-size:13px;margin-top:6px;justify-content:start}
+.cmp b{font-size:13px}
+#panel h3{font-size:16px;margin:14px 0 2px}
 .note{font-size:13px;opacity:.75;margin:6px 0 0}
 </style>
 <div id="panel">
@@ -147,11 +154,75 @@ $('from').value=ymd(wk);$('to').value=ymd(yd);$('to').max=ymd(today);$('from').m
 const press=(sel,el)=>{for(const o of document.querySelectorAll(sel+' button'))o.setAttribute('aria-pressed',o===el)};
 press('#units',document.querySelector('#units [data-u='+units+']'));
 
+let src='analysis';
+for(const b of document.querySelectorAll('#srcs button'))b.addEventListener('click',()=>{press('#srcs',b);src=b.dataset.s;if(overlay){overlay.remove();overlay=null}if(shown)showArea()});
+
+// ---- radar archive (saved by the GitHub job into data/radar) ----
+const RMID=[0,0.75,1.5,3,6,10,14,20,28,41,57,82,112,162,225];
+let RIDX=null;
+const ridxReady=fetch('data/radar/index.json?'+Date.now()).then(r=>r.ok?r.json():null).then(j=>{RIDX=j}).catch(()=>{});
+const rcache=new Map();
+function loadDay(rid,day){
+  const k=rid+day;if(rcache.has(k))return rcache.get(k);
+  const pr=new Promise(res=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=480;c.height=480;const x=c.getContext('2d');x.drawImage(im,0,0);const d=x.getImageData(0,0,480,480).data;const a=new Uint8Array(480*480);for(let i=0;i<a.length;i++)a[i]=d[i*4];res(a)};im.onerror=()=>res(null);im.src='data/radar/'+rid+'/'+day+'.png'});
+  rcache.set(k,pr);return pr;
+}
+function rOff(r,lat,lon){const e=(lon-r.lon)*111.32*Math.cos((lat+r.lat)*Math.PI/360),n=(lat-r.lat)*111.2;return [e,n]}
+function rPix(r,lat,lon){const [e,n]=rOff(r,lat,lon);if(e*e+n*n>236*236)return -1;return Math.round(239-n)*480+Math.round(240+e)}
+function radarsNear(lat,lon){if(!RIDX)return[];return Object.entries(RIDX.radars).map(([id,r])=>{const [e,n]=rOff(r,lat,lon);return [id,r,Math.hypot(e,n)]}).filter(x=>x[2]<=236).sort((a,b)=>a[2]-b[2])}
+const dayMs=d=>Date.UTC(+d.slice(0,4),+d.slice(4,6)-1,+d.slice(6,8),12);
+const dayStr=ms=>new Date(ms).toISOString().slice(0,10).replace(/-/g,'');
+const dayLbl=d=>new Date(dayMs(d)).toLocaleDateString([], {month:'short',day:'numeric',timeZone:'UTC'});
+// the 24-hour radar days (ending 12:00 UTC) that match the chosen window, newest first
+function radarDays(){
+  if(!RIDX)return[];
+  if(hours){
+    let last='';for(const r of Object.values(RIDX.radars)){const d=r.days[r.days.length-1];if(d&&d>last)last=d}
+    if(!last)return[];const n=Math.max(1,Math.round(hours/24)),out=[];
+    for(let k=0;k<n;k++)out.push(dayStr(dayMs(last)-k*DAY));return out;
+  }
+  const a=$('from').value,b=$('to').value;if(!a||!b)return[];
+  const out=[];for(let t=Date.parse(b+'T12:00:00Z');t>=Date.parse(a+'T12:00:00Z')&&out.length<400;t-=DAY)out.push(dayStr(t));return out;
+}
+const day24=d=>{const t=dayMs(d);return {t,hrs:24,hr:t>Date.now()-HR_DAYS*DAY,hrL:['HRDPA_2.5km_Precip-Accum24h-T12Z','HRDPA-Prelim_2.5km_Precip-Accum24h-T12Z'],loL:['RDPA.24F_PR','RDPA.24P_PR']}};
+async function compareAt(lat,lng){
+  await ridxReady;
+  if(!RIDX)return '<h3>Radar vs analysis</h3><p class="note">The radar archive hasn’t been built yet. It fills in after the GitHub job first runs.</p>';
+  const days=radarDays();const near=radarsNear(lat,lng);
+  if(!days.length)return '';
+  if(!near.length)return '<h3>Radar vs analysis</h3><p class="note">This spot is more than 236 km from the saved radars.</p>';
+  const [rid,r,dist]=near[0];
+  const [rv,av]=await Promise.all([
+    Promise.all(days.map(async d=>{if(!r.days.includes(d))return null;const a=await loadDay(rid,d);if(!a)return null;const c=a[rPix(r,lat,lng)];return c===255?null:RMID[c]})),
+    Promise.all(days.map(d=>pointVal(day24(d),lat,lng).then(x=>x.v)))]);
+  const sum=a=>a.reduce((s,v)=>s+(v||0),0),cell=v=>v==null?'–':fmtTot(v);
+  return '<h3>Radar vs analysis</h3><p class="note">Same 24-hour days, each ending 12:00 UTC. Radar: '+esc(r.name)+' ('+rid+'), '+Math.round(dist)+' km away, 1 km pixels; values are the middle of each colour step.</p>'+
+    '<div class="cmp"><b>Day</b><b>Analysis</b><b>Radar</b>'+days.map((d,i)=>'<span>'+dayLbl(d)+'</span><span>'+cell(av[i])+'</span><span>'+cell(rv[i])+'</span>').join('')+
+    '<b>Total</b><b>'+fmtTot(sum(av))+'</b><b>'+fmtTot(sum(rv))+'</b></div>';
+}
+async function radarGrid(bb){
+  await ridxReady;if(!RIDX)throw new Error('no archive');
+  const days=radarDays();if(!days.length)throw new Error('no days');
+  const midLat=(bb[1]+bb[3])/2,dy=0.009,dx=0.009/Math.cos(midLat*Math.PI/180);
+  const W=Math.min(800,Math.ceil((bb[2]-bb[0])/dx)),H=Math.min(800,Math.ceil((bb[3]-bb[1])/dy));
+  const sx=(bb[2]-bb[0])/W,sy=(bb[3]-bb[1])/H;
+  const cands=Object.entries(RIDX.radars).filter(([id,r])=>{const la=Math.min(Math.max(r.lat,bb[1]),bb[3]),lo=Math.min(Math.max(r.lon,bb[0]),bb[2]);const [e,n]=rOff(r,la,lo);return Math.hypot(e,n)<=236});
+  if(!cands.length)throw new Error('no radar');
+  const grids=await Promise.all(cands.map(([id,r])=>Promise.all(days.map(d=>r.days.includes(d)?loadDay(id,d):null))));
+  const sum=new Float64Array(W*H).fill(NaN);
+  for(let j=0;j<H;j++){const lat=bb[3]-(j+.5)*sy;for(let i=0;i<W;i++){const lon=bb[0]+(i+.5)*sx;
+    let best=-1,bd=1e9;for(let c=0;c<cands.length;c++){const [e,n]=rOff(cands[c][1],lat,lon);const d=e*e+n*n;if(d<=236*236&&d<bd){bd=d;best=c}}
+    if(best<0)continue;const px=rPix(cands[best][1],lat,lon);let s=0,got=false;
+    for(const g of grids[best]){if(!g)continue;const v=g[px];if(v===255)continue;s+=RMID[v];got=true}
+    if(got)sum[j*W+i]=s}}
+  return {W,H,sum,days,names:cands.map(c=>c[1].name)};
+}
+
 function totalBins(){return units==='cm'?SNOWFALL:RAIN}
 function fmtTot(mm){return units==='cm'?(mm.toFixed(mm<10?1:0)+' cm'):(mm.toFixed(1)+' mm')}
 function setMode(m){
   mode=m;
-  for(const id of ['chips','units'])$(id).classList.toggle('hide',m!=='total');
+  for(const id of ['chips','units','srcs'])$(id).classList.toggle('hide',m!=='total');
   $('dates').classList.toggle('on',m==='total'&&hours===0);
   map.invalidateSize({pan:false});
   base.setParams({layers:m==='snow'?L_SNOW:m==='ground'?L_SOIL:'RDPA.24P_PR'});base.setOpacity(.45);
@@ -241,6 +312,7 @@ async function check(lat,lng){
   const p=$('panel');
   p.innerHTML='<h2>Checking this spot…</h2><p id="prog" class="note">0 / '+(ps.length+2)+'</p>';
   let n=0;const tick=()=>{if(my===run&&$('prog'))$('prog').textContent=(++n)+' / '+(ps.length+2)};
+  const cmpP=mode==='total'?compareAt(lat,lng).catch(()=>''):Promise.resolve('');
   const [res,depthM,soil]=await Promise.all([
     pool(ps,6,q=>pointVal(q,lat,lng),tick),
     gfi(L_SNOW,0,lat,lng).catch(()=>null).finally(tick),
@@ -276,7 +348,9 @@ async function check(lat,lng){
     (miss?'<p class="note">'+miss+' period'+(miss>1?'s':'')+' had no data and '+(miss>1?'are':'is')+' left out.</p>':'')+
     (ps.length?'<div class="bars">'+ps.map((q,i)=>{const v=vals[i];const b=v==null?null:binOf(v,bins);return '<div class="bar"><span>'+esc(q.lbl)+'</span><i style="width:'+(v==null?0:Math.max(2,v/mx*100))+'%;background:'+(b?b.col:'transparent')+'"></i><span>'+(v==null?'–':fmtTot(v))+'</span></div>'}).join('')+'</div>':'')+
     (rs.size?'<p class="note">Totals from '+[...rs].sort().map(r=>r+' km').join(' and ')+' squares.</p>':'')+
+    '<div id="cmp"><p class="note">Loading radar comparison…</p></div>'+
     '<p class="note">Rough guide only. Clay soil, shade and cold keep ground wet longer; sandy, sunny ground dries faster. Frozen ground can read as dry because its water is ice.</p>';
+  cmpP.then(h=>{if(my===run&&$('cmp'))$('cmp').innerHTML=h});
   marker.bindTooltip(depth!=null&&depth>=2?depth.toFixed(0)+' cm snow':fmtTot(tot)).openTooltip();
 }
 map.on('click',e=>check(e.latlng.lat,e.latlng.lng));
@@ -288,11 +362,22 @@ async function showArea(){
   const b=map.getBounds();
   if(b.getEast()-b.getWest()>14||b.getNorth()-b.getSouth()>9){$('panel').innerHTML='<h2>Zoom in first</h2><p>Colouring the map downloads every square on screen, so it works on an area about the size of a region or smaller. Zoom in a few steps and press “Show on map” again. Tapping a spot works at any zoom.</p>';return}
   const cn=b.getCenter(),hx=Math.max((b.getEast()-b.getWest())*.6,0.4),hy=Math.max((b.getNorth()-b.getSouth())*.6,0.25);
-  const bb=[cn.lng-hx,cn.lat-hy,cn.lng+hx,cn.lat+hy].map(v=>+v.toFixed(3));
+  let bb=[cn.lng-hx,cn.lat-hy,cn.lng+hx,cn.lat+hy].map(v=>+v.toFixed(3));
   $('show').disabled=true;shown=true;
   let sum,W,H,bins,title,summary;
   try{
-    if(mode==='total'){
+    if(mode==='total'&&src==='radar'){
+      if(b.getEast()-b.getWest()>7||b.getNorth()-b.getSouth()>4.5){$('show').disabled=false;$('panel').innerHTML='<h2>Zoom in for radar</h2><p>The 1 km radar map works on a smaller area, about 500 km across. Zoom in a step or two and press “Show on map” again.</p>';return}
+      bb=[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].map(v=>+v.toFixed(4));
+      $('panel').innerHTML='<h2>Adding up radar days…</h2>';
+      const g=await radarGrid(bb);W=g.W;H=g.H;sum=g.sum;
+      let mn=Infinity,mx=0;for(const v of sum)if(!isNaN(v)){mn=Math.min(mn,v);mx=Math.max(mx,v)}
+      if(mn===Infinity)throw new Error('no data');
+      const long=g.days.length>7,unit=units==='cm'?'cm':'mm';
+      bins=long?longBins(mn,mx,unit,totalBins()):totalBins();
+      title='Radar only'+(units==='cm'?', as snowfall':'')+(long?', total':'');
+      summary='<h2>Radar only: '+g.days.length+' day'+(g.days.length>1?'s':'')+', '+dayLbl(g.days[g.days.length-1])+' to '+dayLbl(g.days[0])+'</h2><p>1 km pixels from '+esc(g.names.join(', '))+'. Each day is the 24 hours ending 12:00 UTC. Squares range from <b>'+fmtTot(mn)+' to '+fmtTot(mx)+'</b>. Blank areas are beyond radar range (236 km) or days not saved. Radar alone can be off in the mountains and in snow; switch to “Map: analysis” to compare, or tap a spot for a day-by-day table.</p>';
+    }else if(mode==='total'){
       const ps=periods();if(!ps.length){$('show').disabled=false;return}
       if(!hours&&ps.length>62){$('panel').innerHTML='<h2>Too many days</h2><p>For the map, pick 62 days or fewer. Tapping a spot works for longer periods.</p>';$('show').disabled=false;return}
       const useHR=ps.every(q=>q.hr);
@@ -323,6 +408,7 @@ async function showArea(){
     }
   }catch(e){
     $('show').disabled=false;
+    if(my===areaRun&&src==='radar'&&mode==='total'){$('panel').innerHTML='<h2>No radar data here yet</h2><p class="note">'+(RIDX?'No saved radar days cover this area and window. The archive covers western Canada and fills in a few times a day.':'The radar archive hasn’t been built yet. It fills in after the GitHub job first runs.')+'</p>';return}
     if(my===areaRun)$('panel').innerHTML='<h2>No map data came back</h2><p class="note">Environment Canada may be busy, or this area is outside its coverage. Try again, or tap a spot instead.</p>';return;
   }
   $('show').disabled=false;
