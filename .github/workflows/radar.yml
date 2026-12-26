@@ -1,4 +1,4 @@
-name: Save radar rain totals
+name: Save radar and analysis totals
 on:
   schedule:
     - cron: '23 1,7,13,15,19 * * *'
@@ -18,12 +18,13 @@ jobs:
           python-version: '3.12'
       - run: pip install pillow numpy
       - run: python -u scripts/radar.py
-      - name: Commit new radar days
+      - run: python -u scripts/analysis.py
+      - name: Commit new days
         run: |
           git config user.name "radar-bot"
           git config user.email "radar-bot@users.noreply.github.com"
-          git add data/radar
+          git add data
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
-          git commit -m "Radar totals $(date -u +%Y-%m-%dT%H:%MZ)"
+          git commit -m "Radar and analysis days $(date -u +%Y-%m-%dT%H:%MZ)"
           for i in 1 2 3; do git pull --rebase origin main && git push && exit 0; sleep 10; done
           exit 1
