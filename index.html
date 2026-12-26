@@ -96,7 +96,7 @@ header h1{font-size:20px;margin:0;line-height:1.1}
 <div id="panel">
   <h2>Zoom in and tap an area</h2>
   <p>Tap anywhere to see how much rain and snow fell there, how much snow is on the ground and how wet the ground is. Press “Show on map” to colour the area around you. Useful for trails, fields, job sites and any outdoor plans.</p>
-  <p class="note">Data: Environment and Climate Change Canada. Totals come from its precipitation analysis, which combines weather radar, rain and snow gauges and a weather model: 2.5 km squares for the last 30 days, 10 km squares back to 2012. Snow on the ground and ground wetness come from its land-surface analysis at 2.5 km, updated every 3 hours.</p>
+  <p class="note">Data: Environment and Climate Change Canada. Totals come from its precipitation analysis, which combines weather radar, rain and snow gauges and a weather model: 2.5 km squares for the last 30 days and for every day saved since late December 2026 (western Canada), 10 km squares back to 2012. Radar-only totals come from 1 km radar images saved since late November 2026. Snow on the ground and ground wetness come from its land-surface analysis at 2.5 km, updated every 3 hours.</p>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -188,6 +188,40 @@ function radarDays(){
   const a=$('from').value,b=$('to').value;if(!a||!b)return[];
   const out=[];for(let t=Date.parse(b+'T12:00:00Z');t>=Date.parse(a+'T12:00:00Z')&&out.length<400;t-=DAY)out.push(dayStr(t));return out;
 }
+
+// ---- saved 2.5 km analysis days (kept by the GitHub job in data/analysis) ----
+let AIDX=null;
+const aidxReady=fetch('data/analysis/index.json?'+Date.now()).then(r=>r.ok?r.json():null).then(j=>{AIDX=j&&j.days&&j.w?j:null}).catch(()=>{});
+const acache=new Map();
+const aHas=d=>!!(AIDX&&AIDX.days.includes(d));
+function loadA(day){
+  if(acache.has(day))return acache.get(day);
+  const pr=new Promise(res=>{const im=new Image();im.onload=()=>{const W=AIDX.w,H=AIDX.h,c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');x.drawImage(im,0,0);const d=x.getImageData(0,0,W,H).data;const a=new Float32Array(W*H);for(let i=0;i<a.length;i++){const b=d[i*4];a[i]=b<200?b/10:b<255?20+(b-200)*2:NaN}res(a)};im.onerror=()=>res(null);im.src='data/analysis/'+day+'.png'});
+  acache.set(day,pr);return pr;
+}
+function aCell(lat,lon){const b=AIDX.bbox;if(lon<b[0]||lon>=b[2]||lat<=b[1]||lat>b[3])return -1;return Math.floor((b[3]-lat)/(b[3]-b[1])*AIDX.h)*AIDX.w+Math.floor((lon-b[0])/(b[2]-b[0])*AIDX.w)}
+async function aPoint(day,lat,lon){await aidxReady;if(!aHas(day))return null;const i=aCell(lat,lon);if(i<0)return null;const a=await loadA(day);if(!a)return null;const v=a[i];return isNaN(v)?null:v}
+async function aCircle(day,lat,lon,km){
+  await aidxReady;if(!aHas(day))return null;const a=await loadA(day);if(!a)return null;
+  const b=AIDX.bbox,dx=(b[2]-b[0])/AIDX.w,dy=(b[3]-b[1])/AIDX.h,R=km/2;
+  const rl=R/111.2+dy,ro=R/(111.32*Math.cos(lat*Math.PI/180))+dx;let s=0,n=0;
+  for(let la=lat-rl;la<=lat+rl;la+=dy/2)for(let lo=lon-ro;lo<=lon+ro;lo+=dx/2){
+    const e=(lo-lon)*111.32*Math.cos(lat*Math.PI/180),nn=(la-lat)*111.2;if(e*e+nn*nn>R*R)continue;
+    const i=aCell(la,lo);if(i<0)continue;const v=a[i];if(!isNaN(v)){s+=v;n++}}
+  if(!n){const v=await aPoint(day,lat,lon);return v}
+  return s/n;
+}
+async function aGrid(days,bb){
+  await aidxReady;const b=AIDX.bbox,W0=AIDX.w,H0=AIDX.h,dx=(b[2]-b[0])/W0,dy=(b[3]-b[1])/H0;
+  const i0=Math.max(0,Math.floor((bb[0]-b[0])/dx)),i1=Math.min(W0-1,Math.floor((bb[2]-b[0])/dx));
+  const j0=Math.max(0,Math.floor((b[3]-bb[3])/dy)),j1=Math.min(H0-1,Math.floor((b[3]-bb[1])/dy));
+  if(i1<i0||j1<j0)throw new Error('outside');
+  const W=i1-i0+1,H=j1-j0+1,sum=new Float64Array(W*H).fill(NaN);
+  const gs=await Promise.all(days.map(loadA));let used=0;
+  for(const g of gs){if(!g)continue;used++;for(let j=0;j<H;j++)for(let i=0;i<W;i++){const v=g[(j0+j)*W0+i0+i];if(!isNaN(v)){const k=j*W+i;sum[k]=(isNaN(sum[k])?0:sum[k])+v}}}
+  return {W,H,sum,used,bb:[b[0]+i0*dx,b[3]-(j1+1)*dy,b[0]+(i1+1)*dx,b[3]-j0*dy]};
+}
+
 const day24=d=>{const t=dayMs(d);return {t,hrs:24,hr:t>Date.now()-HR_DAYS*DAY,hrL:['HRDPA_2.5km_Precip-Accum24h-T12Z','HRDPA-Prelim_2.5km_Precip-Accum24h-T12Z'],loL:['RDPA.24F_PR','RDPA.24P_PR']}};
 async function compareAt(lat,lng){
   await ridxReady;
@@ -277,6 +311,7 @@ async function gfi(layer,t,lat,lon){
   return good(v)?v:null;
 }
 async function pointVal(p,lat,lon){
+  if(p.hrs===24&&!p.hr){const v=await aPoint(dayStr(p.t),lat,lon);if(v!=null)return {v,res:'2.5'}}
   for(const [list,res] of [[p.hr?p.hrL:[],'2.5'],[p.loL,'10']])for(const l of list){try{const v=await gfi(l,p.t,lat,lon);if(v!=null)return {v,res}}catch(e){}}
   return {v:null,res:null};
 }
@@ -391,6 +426,7 @@ async function areaRadarDay(a,d){
   return n?{v:s/n,rid,name:r.name}:null;
 }
 async function areaAnalysisDay(a,d){
+  if(!day24(d).hr){const v=await aCircle(d,a.lat,a.lng,a.km);if(v!=null)return {v,res:'2.5'}}
   const q=day24(d),R=a.km/2,dla=Math.max(R/111.2,0.013),dlo=dla/Math.cos(a.lat*Math.PI/180);
   const bb=[a.lng-dlo,a.lat-dla,a.lng+dlo,a.lat+dla].map(v=>+v.toFixed(4));
   for(const [list,res,size] of [[q.hr?q.hrL:[],'2.5',null],[q.loL,'10',[3,3]]])for(const id of list){
@@ -452,7 +488,21 @@ async function showArea(){
     }else if(mode==='total'){
       const ps=periods();if(!ps.length){$('show').disabled=false;return}
       if(!hours&&ps.length>62){$('panel').innerHTML='<h2>Too many days</h2><p>For the map, pick 62 days or fewer. Tapping a spot works for longer periods.</p>';$('show').disabled=false;return}
-      const useHR=ps.every(q=>q.hr);
+      await aidxReady;
+      const useHR=ps.every(q=>q.hr),useArch=!useHR&&!hours&&AIDX&&ps.every(q=>q.hr||aHas(dayStr(q.t)));
+      if(useArch){
+        const hrDays=ps.filter(q=>q.hr);
+        if(!hrDays.length){
+          const g=await aGrid(ps.map(q=>dayStr(q.t)),bb);W=g.W;H=g.H;sum=g.sum;bb=g.bb;
+          let mn=Infinity,mx=0;for(const v of sum)if(!isNaN(v)){mn=Math.min(mn,v);mx=Math.max(mx,v)}
+          if(mn===Infinity)throw new Error('no data');
+          const long=ps.length>7,unit=units==='cm'?'cm':'mm';
+          bins=long?longBins(mn,mx,unit,totalBins()):totalBins();
+          title=(units==='cm'?'Snowfall (estimated)':'Rain and melted snow')+(long?', total':'');
+          summary='<h2>'+(units==='cm'?'Snowfall':'Rain and melted snow')+' over '+esc($('from').value)+' to '+esc($('to').value)+'</h2><p>2.5 km squares from the saved analysis ('+g.used+' of '+ps.length+' days). Squares range from <b>'+fmtTot(mn)+' to '+fmtTot(mx)+'</b>.'+(units==='cm'?' Snowfall is estimated as 1 cm of snow for each mm of water.':'')+' Tap any spot for its numbers.</p>';
+        }
+      }
+      if(!summary){
       $('panel').innerHTML='<h2>Adding up rain and snow…</h2><p id="prog" class="note">0 / '+ps.length+'</p>';
       const prog=(k,n)=>{if(my===areaRun&&$('prog'))$('prog').textContent=k+' / '+n};
       const loSize=[Math.max(4,Math.round(2*hx/0.13)),Math.max(4,Math.round(2*hy/0.09))];
@@ -468,7 +518,8 @@ async function showArea(){
       bins=long?longBins(mn,mx,unit,totalBins()):totalBins();
       title=(units==='cm'?'Snowfall (estimated)':'Rain and melted snow')+(long?', total':'');
       const span=hours?'the last '+(hours<72?hours+' hours':hours/24+' days'):esc($('from').value)+' to '+esc($('to').value);
-      summary='<h2>'+(units==='cm'?'Snowfall':'Rain and melted snow')+' over '+span+'</h2><p>'+res+' km squares ('+used+' of '+ps.length+' periods found). Squares range from <b>'+fmtTot(mn)+' to '+fmtTot(mx)+'</b>.'+(units==='cm'?' Snowfall is estimated as 1 cm of snow for each mm of water.':'')+(res==='10'&&!useHR?' Sharper 2.5 km squares are available for the last 30 days.':'')+' Tap any spot for its numbers.</p>';
+      summary='<h2>'+(units==='cm'?'Snowfall':'Rain and melted snow')+' over '+span+'</h2><p>'+res+' km squares ('+used+' of '+ps.length+' periods found). Squares range from <b>'+fmtTot(mn)+' to '+fmtTot(mx)+'</b>.'+(units==='cm'?' Snowfall is estimated as 1 cm of snow for each mm of water.':'')+(res==='10'&&!useHR?' Sharper 2.5 km squares are available for the last 30 days, and for older days once they have been saved.':'')+' Tap any spot for its numbers.</p>';
+      }
     }else{
       $('panel').innerHTML='<h2>Loading…</h2>';
       const g=await wcs(mode==='snow'?L_SNOW:L_SOIL,0,bb,null);
