@@ -31,7 +31,9 @@ header h1{font-size:20px;margin:0;line-height:1.1}
 #dates input{border:0;padding:6px 8px}
 #acts{display:flex;gap:6px;flex-wrap:wrap}
 #show{background:var(--acc);color:#1b1205}
-#loc,#clear{background:#ffffff1f;color:#fff}
+#loc,#clear,#cmpBtn{background:#ffffff1f;color:#fff}
+.sz{background:var(--line);color:var(--ink);min-height:36px;padding:4px 10px}.sz[aria-pressed=true]{background:var(--acc);color:#1b1205}
+.albl{font-weight:800;font-size:14px}
 #fresh{font-size:13px;opacity:.85}
 .hide{display:none!important}
 </style>
@@ -58,7 +60,7 @@ header h1{font-size:20px;margin:0;line-height:1.1}
     <button data-s="analysis" aria-pressed="true">Map: analysis (radar + gauges)</button>
     <button data-s="radar" aria-pressed="false">Map: radar only (1 km)</button>
   </div>
-  <div id="acts"><button id="show">Show on map</button><button id="loc">My location</button><button id="clear">Clear</button></div>
+  <div id="acts"><button id="show">Show on map</button><button id="cmpBtn">Compare two areas</button><button id="loc">My location</button><button id="clear">Clear</button></div>
   <div id="fresh">Checking how recent the data is…</div>
 </header>
 
@@ -353,7 +355,75 @@ async function check(lat,lng){
   cmpP.then(h=>{if(my===run&&$('cmp'))$('cmp').innerHTML=h});
   marker.bindTooltip(depth!=null&&depth>=2?depth.toFixed(0)+' cm snow':fmtTot(tot)).openTooltip();
 }
-map.on('click',e=>check(e.latlng.lat,e.latlng.lng));
+map.on('click',e=>{if(cmpStep)addArea(e.latlng);else check(e.latlng.lat,e.latlng.lng)});
+// ---- compare two areas ----
+let cmpStep=0,cmpAreas=[],cmpLayers=[],cmpKm=3;
+function cmpDays(){
+  const r=radarDays();if(r.length)return r;
+  const n=hours?Math.max(1,Math.round(hours/24)):0;
+  if(n){const last=Math.floor((Date.now()-14*3600e3)/DAY)*DAY+12*3600e3;const out=[];for(let k=0;k<n;k++)out.push(dayStr(last-k*DAY));return out}
+  const a=$('from').value,b=$('to').value;if(!a||!b)return[];
+  const out=[];for(let t=Date.parse(b+'T12:00:00Z');t>=Date.parse(a+'T12:00:00Z')&&out.length<400;t-=DAY)out.push(dayStr(t));return out;
+}
+function startCompare(){
+  cmpStep=1;cmpAreas=[];cmpLayers.forEach(l=>l.remove());cmpLayers=[];
+  $('panel').innerHTML='<h2>Compare two areas</h2><p><b>Tap the middle of area A.</b> Then tap area B.</p><p>Area size: '+[1,3,5].map(k=>'<button class="sz" data-k="'+k+'" aria-pressed="'+(k===cmpKm)+'" style="margin-right:6px">'+k+' km across</button>').join('')+'</p><p class="note">Uses the time window or dates chosen above. Each area is averaged over a circle; radar uses its 1 km pixels, the analysis its 2.5 km squares (10 km before the last 30 days).</p>';
+  for(const b of document.querySelectorAll('.sz'))b.addEventListener('click',()=>{cmpKm=+b.dataset.k;for(const o of document.querySelectorAll('.sz'))o.setAttribute('aria-pressed',o===b)});
+}
+function addArea(ll){
+  const i=cmpAreas.length,lbl=i?'B':'A';
+  cmpAreas.push({lat:ll.lat,lng:ll.lng,km:cmpKm,lbl});
+  const c=L.circle(ll,{radius:cmpKm*500,color:'#f28c28',weight:3,fillOpacity:.15}).addTo(map);
+  c.bindTooltip(lbl,{permanent:true,direction:'center',className:'albl'});cmpLayers.push(c);
+  if(i===0){$('panel').innerHTML='<h2>Compare two areas</h2><p><b>Now tap the middle of area B.</b></p>';return}
+  cmpStep=0;runCompare();
+}
+async function areaRadarDay(a,d){
+  const near=radarsNear(a.lat,a.lng);if(!near.length)return null;
+  const [rid,r]=near[0];if(!r.days.includes(d))return null;
+  const g=await loadDay(rid,d);if(!g)return null;
+  const [e0,n0]=rOff(r,a.lat,a.lng),R=a.km/2;let s=0,n=0;
+  for(let dy=-Math.ceil(R);dy<=Math.ceil(R);dy++)for(let dx=-Math.ceil(R);dx<=Math.ceil(R);dx++){
+    if(dx*dx+dy*dy>R*R+0.25)continue;const e=e0+dx,nn=n0+dy;if(e*e+nn*nn>236*236)continue;
+    const v=g[Math.round(239-nn)*480+Math.round(240+e)];if(v===255)continue;s+=RMID[v];n++}
+  return n?{v:s/n,rid,name:r.name}:null;
+}
+async function areaAnalysisDay(a,d){
+  const q=day24(d),R=a.km/2,dla=Math.max(R/111.2,0.013),dlo=dla/Math.cos(a.lat*Math.PI/180);
+  const bb=[a.lng-dlo,a.lat-dla,a.lng+dlo,a.lat+dla].map(v=>+v.toFixed(4));
+  for(const [list,res,size] of [[q.hr?q.hrL:[],'2.5',null],[q.loL,'10',[3,3]]])for(const id of list){
+    try{const g=await wcs(id,q.t,bb,size);let s=0,n=0;for(const v of g.v)if(good(v)){s+=v;n++}if(n)return {v:s/n,res}}catch(e){}}
+  return null;
+}
+async function runCompare(){
+  const my=++run;await ridxReady;
+  const days=cmpDays();if(!days.length)return;
+  if(days.length>62){$('panel').innerHTML='<h2>Too many days</h2><p>Compare up to 62 days at a time.</p>';return}
+  $('panel').innerHTML='<h2>Comparing A and B…</h2><p id="prog" class="note">0 / '+(days.length*4)+'</p>';
+  let done=0;const tick=()=>{if(my===run&&$('prog'))$('prog').textContent=(++done)+' / '+(days.length*4)};
+  const jobs=[];for(const a of cmpAreas)for(const d of days){jobs.push(['r',a,d]);jobs.push(['a',a,d])}
+  const out=await pool(jobs,6,async([k,a,d])=>{const x=k==='r'?await areaRadarDay(a,d):await areaAnalysisDay(a,d);tick();return x});
+  if(my!==run)return;
+  const get=(k,ai,di)=>out[(ai*days.length+di)*2+(k==='r'?0:1)];
+  const tot=(k,ai)=>{let s=0,n=0;for(let di=0;di<days.length;di++){const x=get(k,ai,di);if(x){s+=x.v;n++}}return n?{s,n}:null};
+  const cell=x=>x==null?'–':fmtTot(x.v);
+  const T={rA:tot('r',0),rB:tot('r',1),aA:tot('a',0),aB:tot('a',1)};
+  const fT=t=>t?fmtTot(t.s)+(t.n<days.length?' <span class="note">('+t.n+' of '+days.length+' days)</span>':''):'–';
+  const ares=new Set(out.filter((x,i)=>i%2===1&&x).map(x=>x.res));
+  const rnames=new Set(out.filter((x,i)=>i%2===0&&x).map(x=>x.name));
+  const verdictLine=(a,b,label)=>{if(!a||!b||a.n!==b.n)return '';const d=a.s-b.s;if(Math.abs(d)<0.5)return '<p>'+label+': about the same.</p>';return '<p>'+label+': <b>area '+(d<0?'A':'B')+' was drier</b> by '+fmtTot(Math.abs(d))+'.</p>'};
+  const dist=map.distance([cmpAreas[0].lat,cmpAreas[0].lng],[cmpAreas[1].lat,cmpAreas[1].lng])/1000;
+  $('panel').innerHTML='<h2>Area A vs area B</h2>'+
+    '<p class="note">'+days.length+' day'+(days.length>1?'s':'')+', '+dayLbl(days[days.length-1])+' to '+dayLbl(days[0])+' (each day ends 12:00 UTC). Areas '+cmpAreas[0].km+' km across, '+dist.toFixed(0)+' km apart.</p>'+
+    verdictLine(T.rA,T.rB,'Radar (1 km)')+verdictLine(T.aA,T.aB,'Analysis ('+([...ares].sort().join(' and ')||'?')+' km)')+
+    '<div class="cmp" style="grid-template-columns:auto auto auto auto auto"><b></b><b>Radar A</b><b>Radar B</b><b>Analysis A</b><b>Analysis B</b>'+
+    '<b>Total</b><b>'+fT(T.rA)+'</b><b>'+fT(T.rB)+'</b><b>'+fT(T.aA)+'</b><b>'+fT(T.aB)+'</b>'+
+    days.map((d,di)=>'<span>'+dayLbl(d)+'</span><span>'+cell(get('r',0,di))+'</span><span>'+cell(get('r',1,di))+'</span><span>'+cell(get('a',0,di))+'</span><span>'+cell(get('a',1,di))+'</span>').join('')+'</div>'+
+    '<p class="note">Radar from '+(rnames.size?esc([...rnames].join(', ')):'no saved radar days for these dates')+'. Radar values use the middle of each colour step. If both areas sit in the same analysis square, the analysis can’t tell them apart; the radar can. <a href="#" id="cmpAgain">Compare two other areas</a></p>';
+  const ag=$('cmpAgain');if(ag)ag.addEventListener('click',e=>{e.preventDefault();startCompare()});
+}
+
+$('cmpBtn').addEventListener('click',()=>{if(mode!=='total'){press('#modes',document.querySelector('#modes [data-m=total]'));setMode('total')}startCompare()});
 
 // colour the area around the screen
 let overlay=null,shown=false,areaRun=0;
@@ -422,8 +492,8 @@ async function showArea(){
   $('panel').innerHTML=summary;
 }
 $('show').addEventListener('click',showArea);
-$('clear').addEventListener('click',()=>{areaRun++;if(overlay){overlay.remove();overlay=null}shown=false;base.setOpacity(.45);if(marker){marker.remove();marker=null}lastTap=null;$('show').disabled=false});
-function rerun(){if(lastTap)check(...lastTap);if(shown){const b=map.getBounds();if(b.getEast()-b.getWest()<=14)showArea()}}
+$('clear').addEventListener('click',()=>{areaRun++;cmpStep=0;cmpAreas=[];cmpLayers.forEach(l=>l.remove());cmpLayers=[];if(overlay){overlay.remove();overlay=null}shown=false;base.setOpacity(.45);if(marker){marker.remove();marker=null}lastTap=null;$('show').disabled=false});
+function rerun(){if(cmpAreas.length===2&&!cmpStep){runCompare()}else if(lastTap)check(...lastTap);if(shown){const b=map.getBounds();if(b.getEast()-b.getWest()<=14)showArea()}}
 
 // my location
 $('loc').addEventListener('click',()=>{
