@@ -35,6 +35,7 @@ header h1{font-size:20px;margin:0;line-height:1.1}
 .sz{background:var(--line);color:var(--ink);min-height:36px;padding:4px 10px}.sz[aria-pressed=true]{background:var(--acc);color:#1b1205}
 .albl{font-weight:800;font-size:14px}
 #fresh{font-size:13px;opacity:.85}
+#find{display:flex;gap:6px}#q{flex:1;border:0;padding:6px 10px;min-width:0}#go{background:#ffffff1f;color:#fff}
 .hide{display:none!important}
 </style>
 <header>
@@ -61,6 +62,7 @@ header h1{font-size:20px;margin:0;line-height:1.1}
     <button data-s="radar" aria-pressed="false">Map: radar only (1 km)</button>
   </div>
   <div id="acts"><button id="show">Show on map</button><button id="cmpBtn">Compare two areas</button><button id="loc">My location</button><button id="clear">Clear</button></div>
+  <form id="find" role="search"><input id="q" type="search" placeholder="Find a place, e.g. Terwillegar Park" aria-label="Find a place" autocomplete="off"><button id="go">Go</button></form>
   <div id="fresh">Checking how recent the data is…</div>
 </header>
 
@@ -502,6 +504,15 @@ $('loc').addEventListener('click',()=>{
   navigator.geolocation.getCurrentPosition(p=>{$('loc').disabled=false;map.setView([p.coords.latitude,p.coords.longitude],10);check(p.coords.latitude,p.coords.longitude)},
     ()=>{$('loc').disabled=false;$('panel').innerHTML='<h2>Couldn’t get your location</h2><p>Allow location for this page in your browser settings, or zoom in and tap the spot.</p>'},{timeout:15000,maximumAge:600000});
 });
+
+// find a place (OpenStreetMap search), and ?ll=lat,lng&z=zoom links
+$('find').addEventListener('submit',async e=>{e.preventDefault();const q=$('q').value.trim();if(!q)return;
+  $('go').disabled=true;
+  try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ca&q='+encodeURIComponent(q));const j=await r.json();
+    if(j[0]){map.setView([+j[0].lat,+j[0].lon],13)}else{$('panel').innerHTML='<h2>Place not found</h2><p>Try a town, park or address in Canada.</p>'}}
+  catch(err){$('panel').innerHTML='<h2>Search didn’t work</h2><p>Try again, or zoom in by hand.</p>'}
+  $('go').disabled=false;$('q').blur()});
+{const u=new URLSearchParams(location.search),ll=(u.get('ll')||'').split(',').map(Number);if(ll.length===2&&ll.every(isFinite))map.setView(ll,+u.get('z')||12)}
 
 setMode('total');
 findLatest();
